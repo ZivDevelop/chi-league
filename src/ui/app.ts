@@ -10,6 +10,7 @@ import { flairBadge, flairLine } from './flair-art';
 import { ABILITY_SLOTS, MOVE_BOOK, abilityById, type AbilityDef, type AbilitySlot, type ElementId } from '@/data/elements';
 import { Engine } from '@/game/engine';
 import { MatchView } from '@/game/match-view';
+import { TutorialView } from '@/game/tutorial-view';
 import { announcer } from '@/audio/announcer';
 import {
   AUTO_SCORE, autoScore, DRILLS, SIGNATURE_DRILLS, LINEUP, autoTrain, ROSTER_MAX, advanceWeek, buyUpgrade, display, fogged, leagueTeams, lineupOf, newCareer,
@@ -107,6 +108,11 @@ const LOSS_LINES = ['Well. At least nobody drowned.', 'The fish market has seen 
 const TEXT_SIZES: [string, number][] = [['Normal', 1], ['Large', 1.15], ['Extra large', 1.3]];
 /** Every font size in the CSS is `calc(Npx * var(--ts))`, so one variable scales all text. */
 const applyTextSize = (v: number): void => { document.documentElement.style.setProperty('--ts', String(v)); };
+
+/** Set once the training-dummy tutorial has been finished or skipped, so New Career stops showing it. */
+const TUTORIAL_KEY = 'chi-tutorial-done';
+const tutorialDone = (): boolean => { try { return localStorage.getItem(TUTORIAL_KEY) === '1'; } catch { return true; } };
+const markTutorialDone = (): void => { try { localStorage.setItem(TUTORIAL_KEY, '1'); } catch { /* private window */ } };
 
 const pick = <T,>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 const html = (s: string, tag = 'span'): HTMLElement => h(tag, { html: s });
@@ -263,7 +269,14 @@ export class App {
     const menu = h('div.menu', null,
       saved ? h('button.btn.primary.big', { onclick: () => { ui.good(); this.enterShell(); } }, `▶ Continue`) : null,
       saved ? h('div.save-info', null, `${playerTeam(saved).name} — ${info}`) : null,
-      h(`button.btn${saved ? '' : '.primary'}.big`, { onclick: () => { ui.click(); this.newCareerModal(); } }, '✨ New Career'),
+      h(`button.btn${saved ? '' : '.primary'}.big`, {
+        onclick: () => {
+          ui.click();
+          // First time here: try the elements on a dummy before founding a club.
+          if (tutorialDone()) this.newCareerModal(); else this.runTutorial(() => this.newCareerModal());
+        },
+      }, '✨ New Career'),
+      h('button.btn', { onclick: () => { ui.click(); this.runTutorial(); } }, '🎯 Tutorial'),
       h('button.btn.big', {
         onclick: () => {
           ui.click();
@@ -281,6 +294,24 @@ export class App {
       menu,
       h('div.foot', null, 'An original pro-bending management game · keys 1–6 switch screens · Esc pauses'),
     ));
+  }
+
+  /** The training-dummy tutorial, then back to the title (and `then`, if given). */
+  private runTutorial(then?: () => void): void {
+    this.inMatch = true;
+    lobbyMusic.stop();
+    this.root.className = 'in-match';
+    this.root.replaceChildren();
+    this.engine.dimmed = false;
+    new TutorialView(this.engine, {
+      onFinish: () => {
+        markTutorialDone();
+        this.inMatch = false;
+        if (this.settings.music) lobbyMusic.play();
+        this.title();
+        then?.();
+      },
+    });
   }
 
   private newCareerModal(): void {

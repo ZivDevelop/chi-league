@@ -521,6 +521,17 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 #hud .you-bars .cb i { background: var(--info); }
 #hud .you-bars .ub i { background: var(--gold); }
 #hud .hint { position: absolute; top: 120px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 10px; background: rgba(13, 10, 21, 0.8); font-size: calc(16px * var(--ts, 1)); font-weight: 700; pointer-events: auto; text-align: center; }
+#hud .tut-card { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); width: min(420px, calc(100vw - 32px)); padding: 12px 16px; border-radius: var(--r-sm); background: var(--glass); border: 2px solid var(--el, var(--line2)); text-align: center; box-shadow: var(--shadow); }
+#hud .tut-card p { margin: 4px 0; color: var(--muted); font-size: calc(14px * var(--ts, 1)); }
+#hud .tut-card .tut-goal { color: var(--text); font-weight: 800; }
+#hud .tut-step { font-size: calc(11px * var(--ts, 1)); letter-spacing: 2px; text-transform: uppercase; color: var(--dim); font-weight: 800; }
+#hud .tut-title { font-family: var(--display); font-size: calc(26px * var(--ts, 1)); }
+#hud .tut-pips { display: flex; justify-content: center; gap: 8px; margin-top: 6px; }
+#hud .tut-pips i { width: 16px; height: 16px; border-radius: 50%; background: rgba(0, 0, 0, 0.5); border: 2px solid var(--el, var(--line2)); transition: background 0.15s, transform 0.15s var(--ease-pop); }
+#hud .tut-pips i.on { background: var(--el, var(--gold)); transform: scale(1.2); }
+#hud .tut-gate { top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); padding: 16px 18px; }
+#hud .tut-gate p { margin: 6px 0 10px; color: var(--muted); font-weight: 600; }
+#hud .tut-skip { position: absolute; top: 16px; right: 16px; pointer-events: auto; }
 #hud .dmg { position: absolute; transform: translate(-50%, -50%); font-family: var(--display); color: #fff; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6); animation: dmg-float 0.85s ease-out forwards; pointer-events: none; }
 #hud .dmg.mine { color: var(--gold); }
 #hud .hurt { position: absolute; inset: 0; box-shadow: inset 0 0 120px rgba(255, 40, 60, 0.55); opacity: 0; transition: opacity 0.1s; }
