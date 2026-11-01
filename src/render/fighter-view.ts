@@ -9,6 +9,8 @@ import { activeAbilityOf, chainStepOf, getKit } from '@/data/elements';
 import type { Fighter, WorldState } from '@/sim/types';
 import { TICK_RATE } from '@/sim/types';
 import { glow, TEAM_COLORS } from './materials';
+import { buildFlair, type FlairMesh } from './flair-mesh';
+import type { Flair } from '@/league/flair';
 import {
   AIR_FALL,
   AIR_RISE,
@@ -77,6 +79,8 @@ export class FighterView {
   private renderTick = 0;
   /** Costume colours, captured lazily so the flash can restore them exactly. */
   private readonly baseColors = new Map<THREE.Material, THREE.Color>();
+  /** The dud/star look over the head (league/flair.ts), riding the neck. */
+  private flair: FlairMesh | null = null;
 
   constructor(fighter: Fighter, appearance?: Appearance, accent?: number) {
     const kit = getKit(fighter.element);
@@ -142,6 +146,16 @@ export class FighterView {
    * Trailer first-person cam: the world point between the eyes, and hides the
    * head so the camera is not inside it. The next sync() shows it again.
    */
+  /** Put a dud/star look on the head (or take it off with null). Cosmetic only. */
+  setFlair(f: Flair | null): void {
+    if (this.flair) {
+      this.rig.neck.remove(this.flair.group);
+      this.flair.group.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
+    }
+    this.flair = f ? buildFlair(f) : null;
+    if (this.flair) this.rig.neck.add(this.flair.group);
+  }
+
   eyePoint(out: THREE.Vector3): THREE.Vector3 {
     this.group.updateMatrixWorld(true);
     this.rig.neck.visible = false;
@@ -174,6 +188,7 @@ export class FighterView {
   ): void {
     if(this.executionGlow){for(const material of Object.values(this.rig.appearanceMaterials)){material.emissive.setHex(0);material.emissiveIntensity=1;}this.executionGlow=false;}
     this.rig.neck.position.set(0,.615,0);this.rig.neck.scale.setScalar(1);this.rig.neck.visible=true;
+    this.flair?.update(elapsed);
     this.renderTick = world.tick + subTick;
     this.cinematicFloor = fighter.y;
     this.group.position.set(x, 0, z);

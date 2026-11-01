@@ -1318,3 +1318,58 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 .seat-hint { color: var(--muted); font-size: calc(15px * var(--ts, 1)); }
 .el-picks { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .net-wait { position: absolute; top: 90px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 20px; background: rgba(13, 10, 21, 0.8); color: var(--gold); font-weight: 700; pointer-events: none; }
+
+/* ---- Simplified screens: one slim strip above the content ---- */
+.tip-line, .points-line, .next-unlock {
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px; margin: 0 0 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.04);
+  font-size: calc(18px * var(--ts, 1)); color: var(--muted);
+}
+.tip-line p { margin: 0; flex: 1; }
+.tip-x { margin-left: auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; padding: 4px 8px; border-radius: 8px; }
+.tip-x:hover { background: rgba(255, 255, 255, 0.08); color: var(--text, #fff); }
+.points-line { flex-wrap: wrap; gap: 14px; }
+.points-line b, .next-unlock b { color: var(--text, #fff); }
+.next-unlock { margin: 14px 0; }
+.league-more { margin-top: 18px; }
+.league-more > summary { cursor: pointer; font-weight: 800; color: var(--muted); list-style: none; }
+.league-more > summary::-webkit-details-marker { display: none; }
+.league-more[open] > summary { margin-bottom: 14px; }
+.sub-h { margin: 22px 0 10px; }
+
+/* ---- Flair: duds and stars, drawn over the portrait ---- */
+.flair :is(.fl-bob, .fl-buzz, .fl-drip, .fl-rise, .fl-blink, .fl-prop, .fl-sway, .fl-crawl, .fl-twinkle, .fl-flicker, .fl-pulse) { transform-box: fill-box; transform-origin: center; }
+.flair .fl-spin { transform-box: view-box; transform-origin: 0 0; animation: fl-spin 3s linear infinite; }
+.flair .fl-spin.rev { animation-direction: reverse; }
+.flair .fl-bob { animation: fl-bob 3s ease-in-out infinite; }
+.flair .fl-buzz { animation: fl-buzz .3s steps(3) infinite; }
+.flair .fl-drip { animation: fl-drip 1s ease-in infinite; }
+.flair .fl-rise { animation: fl-rise 1.8s ease-out infinite; }
+.flair .fl-blink { animation: fl-blink 1.2s steps(2) infinite; }
+.flair .fl-prop { animation: fl-prop .5s linear infinite; }
+.flair .fl-sway { transform-origin: bottom; animation: fl-sway 3s ease-in-out infinite; }
+.flair .fl-crawl { animation: fl-crawl 4s ease-in-out infinite; }
+.flair .fl-twinkle { animation: fl-twinkle 1.6s ease-in-out infinite; }
+.flair .fl-flicker { transform-origin: bottom; animation: fl-flicker .5s ease-in-out infinite alternate; }
+.flair .fl-pulse { animation: fl-pulse 2.4s ease-in-out infinite; }
+.flair .fl-slow { transform-box: view-box; transform-origin: 50px 44px; animation: fl-spin 20s linear infinite; }
+@keyframes fl-spin { to { transform: rotate(360deg); } }
+@keyframes fl-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
+@keyframes fl-buzz { 0% { transform: translate(0, 0); } 33% { transform: translate(.6px, -.5px); } 66% { transform: translate(-.5px, .4px); } }
+@keyframes fl-drip { from { transform: translateY(0); opacity: 1; } to { transform: translateY(9px); opacity: 0; } }
+@keyframes fl-rise { from { transform: translateY(2px); opacity: 0; } 30% { opacity: .9; } to { transform: translateY(-5px); opacity: 0; } }
+@keyframes fl-blink { 50% { opacity: .25; } }
+@keyframes fl-prop { 0% { transform: scaleX(1); } 50% { transform: scaleX(-1); } 100% { transform: scaleX(1); } }
+@keyframes fl-sway { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+@keyframes fl-crawl { 0%, 100% { transform: translateX(-1.5px); } 50% { transform: translateX(1.5px); } }
+@keyframes fl-twinkle { 0%, 100% { transform: scale(.6); opacity: .5; } 50% { transform: scale(1.1); opacity: 1; } }
+@keyframes fl-flicker { from { transform: scaleY(.88); } to { transform: scaleY(1.08); } }
+@keyframes fl-pulse { 0%, 100% { opacity: .7; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .flair g { animation: none !important; } }
+
+/* Tier badges on cards and lists. */
+.flair-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: calc(15px * var(--ts, 1)); font-weight: 800; letter-spacing: .5px; white-space: nowrap; }
+.flair-badge.dud { background: rgba(160, 120, 80, .25); color: #e0b98a; }
+.flair-badge.shaky { background: rgba(150, 150, 170, .2); color: #c9c3d9; }
+.flair-badge.star { background: rgba(255, 212, 59, .18); color: #ffe066; }
+.flair-badge.legend { background: linear-gradient(90deg, rgba(255, 212, 59, .35), rgba(255, 146, 43, .35)); color: #fff3bf; }

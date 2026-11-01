@@ -7,6 +7,8 @@ import type { ElementId } from '@/data/elements';
 import type { Bender, TeamColors } from '@/league/types';
 import { MASCOTS, PLAYER_NAMES } from '@/league/generate';
 import { MASCOT_ART } from './icons';
+import { flairOf } from '@/league/flair';
+import { flairSvg } from './flair-art';
 
 export const ELEMENT_COLOR: Record<ElementId, string> = { fire: '#ff6a3d', water: '#3fb6ff', earth: '#8fd35a', air: '#ffc94a' };
 export const ELEMENT_ICON: Record<ElementId, string> = { fire: '🔥', water: '💧', earth: '⛰️', air: '🌪️' };
@@ -46,6 +48,8 @@ const featureRng = (seed: number): ((n: number) => number) => {
 };
 
 const INK = '#1b1210';
+/** Where the top of the hair is, for hairstyles that stand up above the head (buns, mohawk, afro). */
+const FLAIR_TOP: Partial<Record<number, number>> = { 1: 17, 5: 13, 6: 18, 7: 10, 11: 17 };
 const LIP = '#3a1d14';
 
 /**
@@ -54,7 +58,7 @@ const LIP = '#3a1d14';
  * id, and quirks show up as props (the cabbage leaf, the snack crumbs, the
  * nervous sweat drop), so you can read a bender's personality off their card.
  */
-export const portrait = (b: Bender, colors: TeamColors, opts: { size?: number; mood?: 'happy' | 'sad' | 'neutral' } = {}): string => {
+export const portrait = (b: Bender, colors: TeamColors, opts: { size?: number; mood?: 'happy' | 'sad' | 'neutral'; flair?: boolean } = {}): string => {
   const size = opts.size ?? 96;
   const { skin, hair, face, style } = b.look;
   const el = ELEMENT_COLOR[b.element];
@@ -259,6 +263,7 @@ ${eye(50 - eyeGap, -1)}${eye(50 + eyeGap, 1)}
 ${overEyes.join('')}
 ${nose}${facial}${mouth}
 ${props.join('')}${injured}
+${opts.flair === false ? '' : flairSvg(flairOf(b), { top: FLAIR_TOP[hairStyle] ?? Math.min(23, headCy - ry), rx, cy: headCy, eyeY })}
 </svg>`;
 };
 

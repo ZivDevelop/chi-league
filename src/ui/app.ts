@@ -5,6 +5,8 @@
  * Every screen is a function of the Career; after any change the app saves
  * and re-renders the current screen.
  */
+import { flairTier, refreshFlair, TIER_INFO } from '@/league/flair';
+import { flairBadge, flairLine } from './flair-art';
 import { ABILITY_SLOTS, MOVE_BOOK, abilityById, type AbilityDef, type AbilitySlot, type ElementId } from '@/data/elements';
 import { Engine } from '@/game/engine';
 import { MatchView } from '@/game/match-view';
@@ -28,7 +30,7 @@ import { buildPreview } from '@/league/preview';
 import { QUIRKS, benderOvr, effectiveStats, knownMoves, movesOf, ovr, synergiesOf, tierOf } from '@/league/ratings';
 import { skillName } from '@/ai/tiers';
 import { deleteCareer, loadCareer, loadSettings, saveCareer, saveSettings, type Settings } from '@/league/save';
-import { STAT_IDS, STAT_LABEL, STAT_SHORT, type Bender, type Career, type Fixture, type NewsKind, type Prospect, type Team, type TeamColors } from '@/league/types';
+import { STAT_IDS, STAT_LABEL, STAT_SHORT, type Bender, type Career, type Fixture, type Prospect, type Team, type TeamColors } from '@/league/types';
 import { bar, confetti, countUp, esc, fmt, h, modal, toast, wait } from './dom';
 import { gradeOf, playDrill } from './minigames';
 import { ELEMENT_COLOR, ELEMENT_ICON, ELEMENT_NAME, crest, elementGlyph, portrait } from './portrait';
@@ -62,15 +64,24 @@ const NAV: Section[] = [
 ];
 const sectionOf = (s: Screen): number => NAV.findIndex((n) => n.tabs.some(([id]) => id === s));
 
-/** Systems a new career unlocks over its first weeks, Hades-style, instead of all at once. */
-type Feature = 'transfers' | 'tree' | 'finetune' | 'facilities';
-const FEATURES: Record<Feature, { icon: string; name: string; when: string; text: string }> = {
-  transfers: { icon: '🔭', name: 'Transfers', when: 'Opens in week 2.', text: 'Scout and sign new benders, and answer offers for yours. A 4th bender on the bench covers injuries and lets you make subs.' },
-  tree: { icon: '🌳', name: 'Skill Tree', when: 'Opens when you earn your first Skill Point (play a match).', text: 'You just earned Skill Points! Spend them under Training → Skill Tree on upgrades that power up the whole club for good.' },
-  finetune: { icon: '🎛️', name: 'Tactics fine-tuning', when: 'Opens in week 3.', text: 'Under Team → Tactics you can now fine-tune aggression, tempo, targets and more. The defaults are fine, so only touch them if you want to.' },
-  facilities: { icon: '🏗️', name: 'Facilities', when: 'Opens after your first win.', text: 'Under Club → Facilities you can build a gym, a dojo and more. Each one helps for good but costs upkeep every week.' },
+/**
+ * Systems a new career unlocks over its first season, Hades-style, instead of
+ * all at once. Week 1 is just the squad, the table and the match; the deeper
+ * systems arrive mid-season. Locked things are hidden, not shown with a 🔒.
+ */
+type Feature = 'training' | 'tactics' | 'transfers' | 'moves' | 'club' | 'tree' | 'finetune' | 'drama';
+const UNLOCKS: Record<Feature, { week: number; icon: string; name: string; text: string; screen?: Screen }> = {
+  training: { week: 2, icon: '💪', name: 'Training', screen: 'train', text: 'Spend Training Points on short drill mini-games to raise your benders\' stats. You get more points every week.' },
+  tactics: { week: 3, icon: '📋', name: 'Tactics', screen: 'tactics', text: 'Pick a playbook for the team and a role for each starter. In matches you can now call a ⏱️ Timeout too.' },
+  transfers: { week: 4, icon: '🔭', name: 'Transfers', screen: 'scout', text: 'Scout and sign new benders, and answer offers for yours. A 4th bender on the bench covers injuries and lets you 🔁 Sub in matches.' },
+  moves: { week: 5, icon: '🌀', name: 'Moves', screen: 'moves', text: 'Teach your benders new moves and pick one per slot. In matches you can now give 📣 Calls to your team.' },
+  club: { week: 6, icon: '🏦', name: 'Club', screen: 'club', text: 'Your money, sponsors and facilities. Build a gym or a dojo, but mind the weekly upkeep.' },
+  tree: { week: 7, icon: '🌳', name: 'Skill Tree', screen: 'tree', text: 'Mid-season! Spend Skill Points under Training → Skill Tree on upgrades that power up the whole club for good. Win +2, loss +1.' },
+  finetune: { week: 7, icon: '🎛️', name: 'Tactics fine-tuning', screen: 'tactics', text: 'Under Team → Tactics you can now fine-tune aggression, tempo, targets and more. The defaults are fine.' },
+  drama: { week: 8, icon: '📰', name: 'News & squad life', screen: 'news', text: 'The papers, the Board\'s demands, team talks and squad bonds. Your benders have opinions now, and in a 2–2 decider you pick who duels.' },
 };
-const SCREEN_OF: Partial<Record<Screen, Feature>> = { scout: 'transfers', tree: 'tree' };
+const FEATURE_IDS = Object.keys(UNLOCKS) as Feature[];
+const SCREEN_OF: Partial<Record<Screen, Feature>> = { train: 'training', tactics: 'tactics', scout: 'transfers', moves: 'moves', club: 'club', tree: 'tree', news: 'drama' };
 
 /** A short tip the first time each screen opens. The "?" in the top bar shows it again. */
 const TIPS: Record<Screen, [string, string]> = {
@@ -168,22 +179,23 @@ export class App {
   private lastTab: Partial<Record<number, Screen>> = {};
   /** A nav button: back to the tab you left, or to the first tab if you are already there. */
   private goSection(i: number): void {
-    const first = NAV[i].tabs[0][0];
-    const lock = this.lockOf(first);
-    if (lock) { ui.bad(); toast(`${FEATURES[lock].name}: ${FEATURES[lock].when}`, 'info', '🔒'); return; }
-    this.go(sectionOf(this.screen) === i ? first : this.lastTab[i] ?? first);
+    const tabs = this.visibleTabs(i);
+    if (!tabs.length) return;
+    const first = tabs[0][0];
+    const last = this.lastTab[i];
+    this.go(sectionOf(this.screen) === i || !last || this.lockOf(last) ? first : last);
   }
 
-  /** Only careers started with onboarding lock anything; older saves see everything. */
+  /** A section's tabs that are open right now. */
+  private visibleTabs(i: number): [Screen, string, string][] {
+    return NAV[i].tabs.filter(([s]) => !this.lockOf(s));
+  }
+
+  /** Only careers started with onboarding lock anything; older saves and season 2+ see everything. */
   private unlocked(feat: Feature): boolean {
     const c = this.c;
     if (!c.flags.onboarding || c.season > 1 || c.phase !== 'season') return true;
-    switch (feat) {
-      case 'transfers': return c.week >= 2;
-      case 'finetune': return c.week >= 3;
-      case 'tree': return (c.skillPoints ?? 0) > 0 || (this.me.tree?.length ?? 0) > 0;
-      case 'facilities': return c.stats.wins > 0;
-    }
+    return c.week >= UNLOCKS[feat].week;
   }
 
   private lockOf(s: Screen): Feature | null {
@@ -191,31 +203,38 @@ export class App {
     return feat && !this.unlocked(feat) ? feat : null;
   }
 
+  /** The next system still to open this season, for the teaser on Home. */
+  private nextUnlock(): Feature | null {
+    return FEATURE_IDS.filter((f) => !this.unlocked(f)).sort((a, b) => UNLOCKS[a].week - UNLOCKS[b].week)[0] ?? null;
+  }
+
   /** One "New!" card per system the first time it opens up. */
   private announceUnlocks(): void {
     const c = this.c;
     if (!this.career || this.inMatch || !c.flags.onboarding || !c.flags.tutorial || document.querySelector('.modal-backdrop, .coach-layer')) return;
-    const feat = (Object.keys(FEATURES) as Feature[]).find((k) => this.unlocked(k) && !c.flags[`new_${k}`] && !(c.season === 1 && c.week === 1 && c.phase === 'season' && (k === 'transfers' || k === 'finetune')));
+    const feat = FEATURE_IDS.find((k) => this.unlocked(k) && !c.flags[`new_${k}`]);
     if (!feat) return;
     c.flags[`new_${feat}`] = true;
     this.save();
-    const F = FEATURES[feat];
+    const F = UNLOCKS[feat];
     ui.level();
     const close = modal(h('div.new-card', null,
       h('div.nc-badge', null, 'NEW!'),
       h('div.nc-icon', null, F.icon),
       h('h2', null, `${F.name} unlocked`),
       h('p.lead', null, F.text),
-      h('div.modal-actions', null, h('button.btn.primary', { onclick: () => close() }, 'Got it'))));
+      h('div.modal-actions', null,
+        h('button.btn.ghost', { onclick: () => close() }, 'Later'),
+        F.screen ? h('button.btn.primary', { onclick: () => { close(); this.go(F.screen!); } }, 'Show me →') : null)));
   }
 
-  /** The first-visit tip for the current screen, or null once dismissed. */
+  /** The first-visit tip for the current screen, as one dismissible line, or null once dismissed. */
   private tipBanner(): HTMLElement | null {
     const c = this.c;
     if (!c.flags.tutorial || c.flags[`tip_${this.screen}`]) return null;
     const [icon, text] = TIPS[this.screen];
-    const el = h('div.tip-banner', null, h('span.tip-icon', null, icon), h('p', null, text),
-      h('button.btn.small', { onclick: () => { c.flags[`tip_${this.screen}`] = true; this.save(); el.remove(); ui.soft(); } }, 'Got it'));
+    const el = h('div.tip-line', null, h('span', null, icon), h('p', null, text),
+      h('button.tip-x', { onclick: () => { c.flags[`tip_${this.screen}`] = true; this.save(); el.remove(); ui.soft(); }, 'aria-label': 'Dismiss tip' }, '✕'));
     return el;
   }
 
@@ -365,6 +384,17 @@ export class App {
       h('div.field', null, h('label', null, 'Pre-match show'), show),
       h('div.field', null, h('label', null, 'Lobby music'), music),
       this.career ? h('div.field', null, h('label', null, 'Help'), h('button.btn.small', { onclick: () => { close(); this.tour(); } }, '🧭 Replay the tour')) : null,
+      this.career?.flags.onboarding && this.nextUnlock() ? h('div.field', null, h('label', null, 'Features'),
+        h('button.btn.small', {
+          onclick: () => {
+            if (!confirm('Open every screen and system now? New careers normally unlock them over the first season.')) return;
+            this.c.flags.onboarding = false;
+            close();
+            ui.good();
+            this.commit();
+          },
+        }, '🔓 Show all features'),
+        h('p.field-note', null, 'For experienced coaches. New careers open one system every week or so.')) : null,
       this.career ? h('div.field', null, h('label', null, 'Danger zone'), h('button.btn.danger.small', {
         onclick: () => {
           if (!confirm('Delete your career save? This cannot be undone.')) return;
@@ -390,6 +420,11 @@ export class App {
     if (!this.career || this.inMatch) return;
     const c = this.c;
     const me = this.me;
+    // Flair tiers follow the league's spread of OVRs; one of ours climbing to the top earns a shout.
+    for (const id of refreshFlair(c)) {
+      const t = me.roster.includes(id) ? flairTier(c.benders[id]) : null;
+      if (t) toast(`${display(c.benders[id])} is now a ${TIER_INFO[t].name}! ${t === 'legend' ? 'The crown fits.' : 'Look at that shine.'}`, 'good', TIER_INFO[t].icon);
+    }
     const offers = c.flags.sponsorOffer && c.sponsors.length < 2;
     const badges: Record<string, string> = {
       Training: this.canUnlock() ? '✦' : c.trainingPoints > 0 && c.phase !== 'offseason' ? String(c.trainingPoints) : '',
@@ -412,12 +447,9 @@ export class App {
       })));
     const nav = h('nav.nav', null,
       clubCard,
-      ...NAV.map((n, i) => {
-        const lock = this.lockOf(n.tabs[0][0]);
-        return h(`button${here === i ? '.on' : ''}${lock ? '.locked' : ''}`, {
-          onclick: () => this.goSection(i), title: lock ? `${n.label}: ${FEATURES[lock].when}` : `${n.label} (key ${i + 1})`,
-        }, h('span.ico', null, lock ? '🔒' : n.icon), h('span', null, n.label), !lock && badges[n.label] ? h('span.badge', null, badges[n.label]) : null);
-      }),
+      ...NAV.map((n, i) => this.visibleTabs(i).length === 0 ? null
+        : h(`button${here === i ? '.on' : ''}`, { onclick: () => this.goSection(i), title: `${n.label} (key ${i + 1})` },
+          h('span.ico', null, n.icon), h('span', null, n.label), badges[n.label] ? h('span.badge', null, badges[n.label]) : null)),
       h('div.spacer'),
       h('button.nav-extra', { onclick: () => { ui.click(); this.settingsModal(); } }, h('span.ico', null, '⚙️'), h('span', null, 'Settings')),
       h('button.nav-extra', { onclick: () => { ui.back(); this.title(); } }, h('span.ico', null, '🚪'), h('span', null, 'Title')),
@@ -448,11 +480,13 @@ export class App {
     const i = sectionOf(this.screen);
     this.lastTab[i] = this.screen;
     const inner = this.tabEl(this.screen);
-    const tip = this.tipBanner();
-    const tabs = NAV[i].tabs;
-    if (tabs.length < 2) { if (tip) inner.prepend(tip); return inner; }
+    // At most one strip above the content: the tab row (if there is more than one tab open),
+    // then a single line that is either the first-visit tip or the points summary.
+    const strip = this.tipBanner() ?? this.pointsBar();
+    const tabs = this.visibleTabs(i);
+    if (tabs.length < 2) { if (strip) inner.prepend(strip); return inner; }
     inner.classList.remove('screen');
-    return h('div.screen.sectioned', null, this.tabBar(tabs), tip, this.pointsBar(), inner);
+    return h('div.screen.sectioned', null, this.tabBar(tabs), strip, inner);
   }
 
   private tabEl(s: Screen): HTMLElement {
@@ -474,23 +508,18 @@ export class App {
     const c = this.c;
     const dot = (k: Screen) => k === 'tree' && this.canUnlock() ? h('i.dojo-dot', null, '✦')
       : k === 'train' && c.trainingPoints > 0 && c.phase !== 'offseason' ? h('i.dojo-dot', null, String(c.trainingPoints)) : null;
-    return h('div.dojo-tabs', null, ...tabs.map(([k, icon, label]) => {
-      const lock = this.lockOf(k);
-      return h(`button${this.screen === k ? '.on' : ''}${lock ? '.locked' : ''}`, {
-        onclick: () => lock ? (ui.bad(), toast(`${FEATURES[lock].name}: ${FEATURES[lock].when}`, 'info', '🔒')) : this.go(k),
-      }, h('span', null, lock ? '🔒' : icon), h('b', null, label), lock ? null : dot(k));
-    }));
+    return h('div.dojo-tabs', null, ...tabs.map(([k, icon, label]) =>
+      h(`button${this.screen === k ? '.on' : ''}`, { onclick: () => this.go(k) }, h('span', null, icon), h('b', null, label), dot(k))));
   }
 
-  /** Training and Skill Points by their full names, only on the screens that spend them. */
+  /** Training and Skill Points as one short line, only on the screens that spend them. */
   private pointsBar(): HTMLElement | null {
     const training = sectionOf(this.screen) === sectionOf('train');
     if (!training && this.screen !== 'moves') return null;
     const c = this.c;
-    return h('div.points-bar', null,
-      h('div.pt.tp', null, h('span.pt-ico', null, '💎'), h('b', null, String(c.trainingPoints)), h('div', null, h('strong', null, 'Training Points'),
-        h('small', null, this.screen === 'moves' ? 'Learning a move costs Training Points. You get more every week.' : 'Spend them on drills. You get more every week.'))),
-      training ? h('div.pt.sp', null, h('span.pt-ico', null, '✦'), h('b', null, String(c.skillPoints ?? 0)), h('div', null, h('strong', null, 'Skill Points'), h('small', null, 'Spend them on the Skill Tree. Win +2, loss +1.'))) : null);
+    return h('div.points-line', null,
+      h('span', { title: 'Training Points: spend them on drills and moves. You get more every week.' }, '💎 ', h('b', null, String(c.trainingPoints)), ' Training Points'),
+      training && this.unlocked('tree') ? h('span', { title: 'Skill Points: spend them on the Skill Tree. Win +2, loss +1.' }, '✦ ', h('b', null, String(c.skillPoints ?? 0)), ' Skill Points') : null);
   }
 
   private head(title: string, sub: string, ...actions: (HTMLElement | null)[]): HTMLElement {
@@ -503,15 +532,10 @@ export class App {
    */
   private tour(): void {
     if (this.screen !== 'hub') this.go('hub');
-    const navBtn = (label: string) => [...this.root.querySelectorAll<HTMLElement>('.nav button')].find((b) => b.textContent?.includes(label)) ?? null;
     const steps: [() => HTMLElement | null, string, string][] = [
       [() => null, `Welcome, coach!`, `Meet the ${this.me.name}: three benders, zero trophies and a home ring behind a fish market. Here's a quick look around.`],
-      [() => this.root.querySelector('.hero'), 'Your next match', 'Every week you play one match. "At stake" says what it means for your season. Press Play match to watch it, play it yourself, or skip to the result.'],
-      [() => this.root.querySelector('.standing-strip'), 'Where you stand', 'Your place in the table, your last five results and the road up the leagues. Finish top 2 to go up a league.'],
-      [() => this.root.querySelector('.hub-grid'), 'Before the match', 'Up to three things worth doing before kick-off, and your game plan. Tap any of them to jump there.'],
-      [() => navBtn('Team'), 'Team', 'Your benders, tactics and moves. Tap a bender to see everything about them.'],
-      [() => navBtn('Training'), 'Training', 'Spend Training Points on drills to make your benders better. More systems unlock over your first few weeks.'],
-      [() => this.root.querySelector('.help-btn'), 'Need a hand?', 'Tap ? on any screen for a reminder of what it does. Tap any dotted word to see what it means.'],
+      [() => this.root.querySelector('.hero'), 'Your next match', 'Every week you play one match. Press Play match to watch it, play it yourself, or skip to the result. Finish top 2 to go up a league.'],
+      [() => this.root.querySelector('.nav'), 'Your club', 'Your squad and the league table live here. A new part of the club opens every week or so. You will get a "NEW!" card when it does.'],
     ];
     let i = 0;
     const layer = h('div.coach-layer');
@@ -566,11 +590,21 @@ export class App {
   private hub(): HTMLElement {
     const c = this.c;
     const f = nextFixture(c);
-    // One big next action (the match), where you stand, and at most three to-dos.
-    return h('div.screen', null, h('div.stack', null, dilemmaPanel(c, () => this.commit()), this.hero(f),
-      c.phase === 'offseason' ? null : this.standingStrip(),
-      h('div.hub-grid.even', null, this.todoPanel(), this.gamePlan()),
-      this.lineupPanel(), boardPanel(c)));
+    // Three blocks: the match, what to do before it, and who starts. Nothing nested.
+    const drama = this.unlocked('drama');
+    return h('div.screen', null, h('div.stack', null, drama ? dilemmaPanel(c, () => this.commit()) : null, this.hero(f),
+      this.nextUnlockLine(),
+      h('div.hub-grid.even', null, this.todoPanel(), this.lineupPanel())));
+  }
+
+  /** "Next unlock: Tactics — week 3", while a new career is still opening up. */
+  private nextUnlockLine(): HTMLElement | null {
+    const next = this.c.flags.onboarding ? this.nextUnlock() : null;
+    if (!next) return null;
+    const U = UNLOCKS[next];
+    const wait = U.week - this.c.week;
+    return h('div.next-unlock', null, h('span', null, '🔓'), h('span', null, 'Next unlock: ', h('b', null, `${U.icon} ${U.name}`),
+      ` · week ${U.week}${wait === 1 ? ' (after this match)' : ` (in ${wait} weeks)`}`));
   }
 
   private hero(f: Fixture | undefined): HTMLElement {
@@ -606,7 +640,7 @@ export class App {
     const p = odds(myOvr + (mine === 0 ? 2 : 0), oppOvr + (mine === 1 ? 2 : 0));
     const kicker = c.phase === 'playoffs'
       ? (c.playoff?.final === f ? '🏆 THE FINAL' : '⚔️ PLAYOFF SEMI-FINAL')
-      : `Week ${c.week} of ${seasonWeeks(c)} · ${LEAGUES[c.tier].short}`;
+      : `Week ${c.week} of ${seasonWeeks(c)} · ${LEAGUES[c.tier].short} · You are #${position(c)} of ${standings(c).length}`;
     const side = (t: Team) => {
       const l = lineupOf(c, t);
       return h('div.vs-team', null,
@@ -629,7 +663,7 @@ export class App {
       h('div.stakes', null, h('b', null, 'At stake: '), this.stakesLine(f)),
       h('div.cta-row.play-row', null,
         h('button.btn.primary.huge', { onclick: () => this.modeChooser(touch) }, '▶ Play match'),
-        !talkGiven(c) ? h('button.btn.big.attn', { onclick: () => openTeamTalk(c, this.me.colors, () => this.commit()) },
+        this.unlocked('drama') && !talkGiven(c) ? h('button.btn.big.attn', { onclick: () => openTeamTalk(c, this.me.colors, () => this.commit()) },
           h('span.stackt', null, '📣 Team talk', h('small', null, 'Lift the mood first'))) : null),
     );
   }
@@ -675,35 +709,6 @@ export class App {
     return `Win → chase the playoffs${behind(3, '4th')}.`;
   }
 
-  /** Position, zone, form and the path up the leagues, all in one strip. */
-  private standingStrip(): HTMLElement {
-    const c = this.c;
-    const table = standings(c);
-    const n = table.length;
-    const pos = position(c);
-    const zone = c.tier < 3 && pos <= 2 ? ['promo', '🚀 Promotion zone'] : c.tier > 0 && pos > n - 2 ? ['releg', '📉 Relegation zone'] : pos <= 4 ? ['playoff', '🏆 Playoff spot'] : ['mid', 'Mid-table'];
-    const played = c.fixtures.filter((x) => x.result && (x.home === c.playerTeam || x.away === c.playerTeam)).sort((a, b) => a.week - b.week);
-    const form = played.slice(-5).map((x) => x.result!.winner === c.playerTeam);
-    return h('div.standing-strip', { role: 'button', tabindex: 0, title: 'Open the league table', onclick: () => this.go('league') },
-      h('div.ss-pos', null, h('b', null, `#${pos}`), h('span', null, `of ${n}`)),
-      h(`div.ss-zone.${zone[0]}`, null, zone[1], info('promotion')),
-      h('div.ss-form', null, h('span', null, 'Form'), ...(form.length ? form.map((w) => h(`i.${w ? 'w' : 'l'}`, null, w ? 'W' : 'L')) : [h('em', null, 'No matches yet')])),
-      h('div.ss-path', null, ...LEAGUES.map((l, i) => h(`span${i < c.tier ? '.done' : i === c.tier ? '.here' : ''}`, null, l.short))));
-  }
-
-  /** Your tactics at a glance, one click from the editor. */
-  private gamePlan(): HTMLElement {
-    const t = fullTactics(this.me);
-    const pb = PLAYBOOKS[t.playbook];
-    const l = lineupOf(this.c, this.me);
-    return h('div.panel.game-plan', null,
-      h('h3', null, '📋 Game plan', h('span.right', null, h('button.btn.small.ghost', { onclick: () => this.go('tactics') }, 'Change →'))),
-      h('div.gp-book', null, h('span', null, pb.icon), h('div', null, h('b', null, pb.name), h('small', null, pb.desc))),
-      h('div.gp-roles', null, ...l.map((b) => { const r = ROLES[roleOf(t, b)]; return h('div', null, h('span', null, r.icon), h('b', null, display(b)), h('small', null, r.name)); })));
-  }
-
-
-
   private recordOf(teamId: string): string {
     const s = standings(this.c).find((x) => x.team === teamId);
     return s ? `${s.won}W ${s.lost}L · ${s.points} pts` : '';
@@ -715,8 +720,8 @@ export class App {
     return h('div.panel', null,
       h('h3', null, 'Starting three', h('span.right', null, h('button.btn.small.ghost', { onclick: () => this.go('roster') }, 'Edit lineup →'))),
       h('div.lineup-strip', null, ...l.map((b) => this.mini(b, () => this.benderModal(b)))),
-      bondMeter(this.c),
-      this.chemChips(l, syn),
+      this.unlocked('drama') ? bondMeter(this.c) : null,
+      this.unlocked('drama') ? this.chemChips(l, syn) : null,
     );
   }
 
@@ -736,20 +741,21 @@ export class App {
     const talks = openRenewals(c).length;
     const bids = openBids(c).length;
     const wantOut = this.benders().filter((b) => b.request);
+    const open = (f: Feature) => this.unlocked(f);
     if (c.board?.ultimatum) items.push(['⚖️', 'The board have lost faith', 'Decide what gives before the new season.', () => openUltimatum(c, () => this.commit())]);
-    if (wantOut.length) items.push(['🚪', `${display(wantOut[0])} wants out`, 'Start them, sit down for a talk, or sell.', () => this.benderModal(wantOut[0])]);
-    if (bids) items.push(['💰', `${bids} transfer offer${bids > 1 ? 's' : ''}`, 'Rival clubs want your benders. Offers lapse in two weeks.', () => { this.scoutTab = 'offers'; this.go('scout'); }]);
+    if (wantOut.length && open('drama')) items.push(['🚪', `${display(wantOut[0])} wants out`, 'Start them, sit down for a talk, or sell.', () => this.benderModal(wantOut[0])]);
+    if (bids && open('transfers')) items.push(['💰', `${bids} transfer offer${bids > 1 ? 's' : ''}`, 'Rival clubs want your benders. Offers lapse in two weeks.', () => { this.scoutTab = 'offers'; this.go('scout'); }]);
     if (talks) items.push(['✍️', `${talks} contract${talks > 1 ? 's' : ''} to settle`, 'Unsigned benders leave when the season starts.', () => this.contracts()]);
-    if (c.trainingPoints > 0 && c.phase !== 'offseason') items.push(['💎', `Spend ${c.trainingPoints} training point${c.trainingPoints > 1 ? 's' : ''}`, 'Drills make benders better. Unspent points cap at 9.', () => this.go('train')]);
-    if (c.flags.sponsorOffer && c.sponsors.length < sponsorSlots(c)) items.push(['🤝', 'Sponsor offers waiting', 'Free money for silly goals.', () => this.go('club')]);
+    if (c.trainingPoints > 0 && c.phase !== 'offseason' && open('training')) items.push(['💎', `Spend ${c.trainingPoints} training point${c.trainingPoints > 1 ? 's' : ''}`, 'Drills make benders better. Unspent points cap at 9.', () => this.go('train')]);
+    if (c.flags.sponsorOffer && c.sponsors.length < sponsorSlots(c) && open('club')) items.push(['🤝', 'Sponsor offers waiting', 'Free money for silly goals.', () => this.go('club')]);
     const hurt = this.benders().filter((b) => b.injuredWeeks > 0);
     if (hurt.length) items.push(['🤕', `${hurt.length} bender${hurt.length > 1 ? 's' : ''} injured`, 'Check your lineup.', () => this.go('roster')]);
     const tired = lineupOf(c, this.me).filter((b) => b.fatigue >= 60);
-    if (tired.length) items.push(['😮‍💨', `${display(tired[0])} is exhausted`, 'Rest them or sub in fresh legs.', () => this.go('train')]);
-    if (this.me.roster.length < 4 && this.unlocked('transfers')) items.push(['🪑', 'No bench!', 'Sign a 4th bender so you can sub and cover injuries.', () => this.go('scout')]);
+    if (tired.length) items.push(['😮‍💨', `${display(tired[0])} is exhausted`, 'Rest them or sub in fresh legs.', () => this.go(open('training') ? 'train' : 'roster')]);
+    if (this.me.roster.length < 4 && open('transfers')) items.push(['🪑', 'No bench!', 'Sign a 4th bender so you can sub and cover injuries.', () => this.go('scout')]);
     const cheapest = FACILITY_IDS.filter((u) => lvl(c, u) < FACILITY_MAX).map((u) => facilityCost(c, u)).sort((a, b) => a - b)[0];
-    if (cheapest !== undefined && c.money >= cheapest + 150 && this.unlocked('facilities')) items.push(['🏗️', 'You can afford a facility', 'Build up the club. Mind the weekly upkeep.', () => this.go('club')]);
-    if (c.money < 0) items.push(['💸', 'You are in debt!', 'Win matches, get sponsors, or release someone.', () => this.go('club')]);
+    if (cheapest !== undefined && c.money >= cheapest + 150 && open('club')) items.push(['🏗️', 'You can afford a facility', 'Build up the club. Mind the weekly upkeep.', () => this.go('club')]);
+    if (c.money < 0) items.push(['💸', 'You are in debt!', 'Win matches, get sponsors, or release someone.', () => this.go(open('club') ? 'club' : 'roster')]);
     // Items are pushed most urgent first; show three, the rest on request.
     const row = ([i, t, s, fn]: typeof items[number]) => h('div.todo', { onclick: () => { ui.click(); fn(); } },
       h('span.ti', null, i), h('div', null, h('div.tt', null, t), h('div.ts', null, s)), h('span.go', null, '→'));
@@ -858,10 +864,10 @@ export class App {
   private roster(): HTMLElement {
     const list = this.benders();
     return h('div.screen', null,
-      this.head('Roster', `${list.length}/${ROSTER_MAX} benders · first ${LINEUP} healthy start · wages ${wageBill(this.c)}/week`,
-        h('button.btn', { onclick: () => this.go('scout') }, '🔭 Find benders')),
-      this.chemistryPanel(lineupOf(this.c, this.me)),
-      h('div.cards', null, ...list.map((b, i) => this.card(b, i))));
+      this.head('Squad', `${list.length}/${ROSTER_MAX} benders · the first ${LINEUP} healthy ones start · tap a bender for everything about them`,
+        this.unlocked('transfers') ? h('button.btn', { onclick: () => this.go('scout') }, '🔭 Find benders') : null),
+      h('div.cards', null, ...list.map((b, i) => this.card(b, i))),
+      this.unlocked('drama') ? this.chemistryPanel(lineupOf(this.c, this.me)) : null);
   }
 
   private card(b: Bender, slot: number, colors: TeamColors = this.me.colors, onclick?: () => void): HTMLElement {
@@ -877,10 +883,10 @@ export class App {
           h('div.nick', null, b.nickname ? `"${b.nickname}"` : b.name.split(' ')[0]),
           h('div.realname', null, `${b.name} · ${b.age}y`),
           h('div.elem', null, html(elementGlyph(b.element, 14)), ELEMENT_NAME[b.element]))),
-      h('div.stats', null, ...STAT_IDS.map((s) => h('div.st', null, h('span', null, STAT_SHORT[s]), bar(b.stats[s]), h('b', null, String(b.stats[s]))))),
-      h('div.foot', null, h('span.lvl', null, `LV ${b.level}`), starsEl(b.potential), this.contractChip(b), this.squadChips(b), ...b.quirks.map((q) => this.quirkChip(q))),
-      this.traitChips(b),
-      h('div.mini-meters', null, h('span', null, '😊'), bar(b.morale, 100, b.morale < 35 ? 'bad' : 'good'), h('span', null, '😮‍💨'), bar(b.fatigue, 100, b.fatigue > 60 ? 'bad' : 'info')),
+      // Their three best stats only; the full sheet, traits, mood and fatigue live in the bender modal.
+      h('div.stats', null, ...[...STAT_IDS].sort((x, y) => b.stats[y] - b.stats[x]).slice(0, 3)
+        .map((s) => h('div.st', null, h('span', null, STAT_SHORT[s]), bar(b.stats[s]), h('b', null, String(b.stats[s]))))),
+      h('div.foot', null, h('span.lvl', null, `LV ${b.level}`), starsEl(b.potential), flairBadge(b), this.squadChips(b), ...b.quirks.slice(0, 1).map((q) => this.quirkChip(q))),
     );
     return card;
   }
@@ -891,14 +897,6 @@ export class App {
     const cap = captainOf(this.c)?.id === b.id;
     if (!cap && !b.request) return null;
     return h('span.row', { style: 'gap:4px' }, cap ? h('span.cap-chip', { title: 'Captain' }, 'C') : null, b.request ? h('span.contract-chip.warn', { title: 'Transfer request' }, '🚪 Wants out') : null);
-  }
-
-  /** Years left on the deal, only for the player's own benders. */
-  private contractChip(b: Bender): HTMLElement | null {
-    const label = this.me.roster.includes(b.id) ? contractLabel(b) : null;
-    if (!label) return null;
-    const warn = b.retiring || (b.contract?.years ?? 2) <= 1;
-    return h(`span.contract-chip${warn ? '.warn' : ''}`, { title: `${b.salary} coins/week` }, `✍️ ${label}`);
   }
 
   private contracts(): void {
@@ -917,6 +915,7 @@ export class App {
     // Three tabs instead of one long scroll: who they are, how they fight, what they're made of.
     let tab: 'overview' | 'moves' | 'traits' = 'overview';
     const overview = () => h('div', null,
+      flairLine(b),
       h('div.row', { style: 'margin-top:4px' }, h('span.lvl', null, `Level ${b.level} · XP ${b.xp}/${xpToLevel(b.level)}`), h('div', { style: 'flex:1' }, bar(b.xp, xpToLevel(b.level), 'info'))),
       h('div.stat-rows', null, ...STAT_IDS.map((s) => h('div.stat-row', null, h('span', null, STAT_LABEL[s]), bar(b.stats[s], 100, 'thick'), h('b', null, String(b.stats[s]))))),
       b.quirks.length ? h('div.sublabel', null, 'QUIRKS', info('quirks')) : null,
@@ -1135,7 +1134,7 @@ export class App {
 
   /** Tactics, Drills and Moves each show their Skill Tree branch on top. */
   private withBranch(branch: BranchId, inner: HTMLElement): HTMLElement {
-    inner.prepend(this.perkStrip(branch));
+    if (this.unlocked('tree')) inner.prepend(this.perkStrip(branch));
     return inner;
   }
 
@@ -1287,8 +1286,7 @@ export class App {
 
     return h('div.screen.tx', null,
       this.head('Tactics', 'Pick a playbook and give everyone a job. That is all you need.'),
-      versus, step1, step2, chem, this.unlocked('finetune') ? tune
-        : h('div.panel.locked-note', null, h('span', null, '🔒'), h('div', null, h('b', null, 'Fine-tuning'), h('small', null, FEATURES.finetune.when))));
+      versus, step1, step2, this.unlocked('drama') ? chem : null, this.unlocked('finetune') ? tune : null);
   }
 
   // -------------------------------------------------------------- moves --
@@ -1503,7 +1501,7 @@ export class App {
     return h(`div.bcard.prospect.${b.element}`, { style: `animation-delay:${i * 60}ms;cursor:default` },
       h('span.slot-tag', null, 'PROSPECT'),
       h('div.top', null,
-        html(portrait(b, { primary: '#4a3d6b', secondary: '#241c3e', trim: '#c9c2dc' }, { size: 72, mood: 'neutral' })),
+        html(portrait(b, { primary: '#4a3d6b', secondary: '#241c3e', trim: '#c9c2dc' }, { size: 72, mood: 'neutral', flair: full })),
         h('div.who', null,
           h('div.ovr', null, full ? String(oLo) : `${oLo}–${oHi}`), explained('ovr', h('div.ovr-l', null, 'OVR')),
           h('div.nick', null, b.nickname ? `"${b.nickname}"` : b.name.split(' ')[0]),
@@ -1578,28 +1576,29 @@ export class App {
         h('div.stack', { style: 'gap:10px' }, ...c.playoff.semis.map((f) => this.bracketMatch(f))),
         c.playoff.final ? this.bracketMatch(c.playoff.final) : h('div.bm', null, h('div', null, 'Final: TBD'))),
       c.playoff.champion ? h('div', { style: 'margin-top:10px;font-weight:800;color:var(--gold)' }, `Champion: ${c.teams[c.playoff.champion].name}`) : null) : null;
+    // The table and your schedule up front; everything else folded into one "More".
+    const more = h('details.panel.league-more', null,
+      h('summary', null, h('h3', null, '➕ More: this week, the climb, the ladder')),
+      h('div.hub-grid', null,
+        h('div.stack', null,
+          h('div.panel', null, h('h3', null, `Week ${week}`), ...c.fixtures.filter((f) => f.week === week).map(fx)),
+          c.phase === 'season' ? this.seasonPanel() : null),
+        this.ladderPanel()));
     return h('div.screen', null,
       this.head(LEAGUES[c.tier].name, `${LEAGUES[c.tier].venue} — ${LEAGUES[c.tier].blurb}`),
       h('div.hub-grid', null,
-        h('div.stack', null, bracket, h('div.panel', null, h('h3', null, 'Standings', info('promotion')), tbl,
+        h('div.stack', null, c.phase === 'playoffs' ? bracket : null, h('div.panel', null, h('h3', null, 'Standings', info('promotion')), tbl,
           h('div.legend', null,
             c.tier < 3 ? h('span', null, h('i', { style: 'background:var(--good)' }), 'Promotion') : null,
             h('span', null, h('i', { style: 'background:#7fd8ff' }), 'Playoffs (top 4)'),
             c.tier > 0 ? h('span', null, h('i', { style: 'background:var(--bad)' }), 'Relegation') : null),
-          h('p.field-note', { style: 'margin-top:8px' }, '3 points per win. The playoff champion is always promoted.'),
-          h('button.btn.small.ghost', { style: 'margin-top:8px', onclick: () => explain('rounds') }, '❓ How a match is won')),
-          this.ladderPanel()),
-        h('div.stack', null,
-          c.phase === 'season' ? this.seasonPanel() : null,
-          h('div.panel', null, h('h3', null, `Week ${week}`), ...c.fixtures.filter((f) => f.week === week).map(fx)),
-          h('div.panel', null, h('h3', null, 'Your schedule'), ...myFixtures.map((f) => {
-            const el = fx(f);
-            el.prepend(h('span', { style: 'position:absolute;opacity:0' }, ''));
-            el.firstElementChild?.remove();
-            el.insertAdjacentElement('afterbegin', h('span', { style: 'display:none' }));
-            el.title = `Week ${f.week}`;
-            return el;
-          })))));
+          h('p.field-note', { style: 'margin-top:8px' }, '3 points per win. The playoff champion is always promoted.'))),
+        h('div.panel', null, h('h3', null, 'Your schedule'), ...myFixtures.map((f) => {
+          const el = fx(f);
+          el.title = `Week ${f.week}`;
+          return el;
+        }))),
+      more);
   }
 
   private bracketMatch(f: Fixture): HTMLElement {
@@ -1661,8 +1660,13 @@ export class App {
     const net = Object.values(c.lastLedger ?? {}).reduce((t, v) => t + v, 0);
     const tile = (icon: string, big: string, label: string, sub: HTMLElement | string | null = null, cls = '') =>
       h(`div.club-tile${cls}`, null, h('span.ct-icon', null, icon), h('b', null, big), h('span', null, label), sub);
-    const tabs: [typeof this.clubTab, string][] = [['facilities', '🏗️ Facilities'], ['sponsors', `🤝 Sponsors ${c.sponsors.length}/${slots}`], ['money', '💰 Money'], ['legends', `🏅 Hall of Fame${c.legends?.length ? ` ${c.legends.length}` : ''}`], ['history', '📜 History']];
+    // Three tabs: Money (with sponsors), Facilities, and History (with the Hall of Fame) once there is any.
+    const hasHistory = c.season > 1 || (c.legends?.length ?? 0) > 0;
+    const tabs: [typeof this.clubTab, string][] = [['money', `💰 Money & sponsors${offers.length ? ' !' : ''}`], ['facilities', '🏗️ Facilities']];
+    if (hasHistory) tabs.push(['history', '📜 History']);
+    if (!tabs.some(([k]) => k === this.clubTab)) this.clubTab = 'money';
     const tab = this.clubTab;
+    const board = this.unlocked('drama') ? boardPanel(c) : null;
     return h('div.screen', null,
       h('div.club-hero', { style: `--c1:${me.colors.primary};--c2:${me.colors.secondary}` },
         html(crest(me.name, me.colors, 72)),
@@ -1676,10 +1680,11 @@ export class App {
         tile(pr.icon, pr.name, 'Prestige', h('div', { style: 'width:100%' }, bar(pct, 100, 'good'))),
         tile('🏆', String(c.trophies.length), 'Trophies', h('i', null, `${c.stats.wins}W–${c.stats.matches - c.stats.wins}L all time`))),
       h('div.seg.club-tabs', null, ...tabs.map(([k, l]) => h(`button${tab === k ? '.on' : ''}`, { onclick: () => { this.clubTab = k; ui.soft(); this.render(); } }, l))),
-      tab === 'facilities' && !this.unlocked('facilities') ? h('div.panel.locked-note', null, h('span', null, '🔒'), h('div', null, h('b', null, 'Facilities'), h('small', null, FEATURES.facilities.when))) : null,
-      tab === 'facilities' && this.unlocked('facilities') ? h('div.fac-list', null, ...FACILITY_IDS.map(facility),
+      board,
+      tab === 'facilities' ? h('div.fac-list', null, ...FACILITY_IDS.map(facility),
         h('div.club-note', null, `Upkeep ${weekly}/week. Hover a facility to see every level.`)) : null,
-      tab === 'sponsors' ? h('div.stack', null,
+      tab === 'money' ? h('div.stack', null,
+        h('h3.sub-h', null, `🤝 Sponsors ${c.sponsors.length}/${slots}`),
         c.sponsors.length ? h('div.panel', null, ...c.sponsors.map((sp) => h('div.goal', null, h('span.gi', null, '🎯'), h('span.gt', null, `${sp.name}: ${sp.goal}`), h('span.gr', null, `💰 ${sp.reward}`), bar(sp.progress, sp.target, 'good')))) : null,
         offers.length ? h('div.stack', { style: 'gap:10px' }, ...offers.map((o) => h('div.sponsor', null,
           h('div.logo', null, pick(['🥬', '🍵', '🍜', '🌶️', '🐟', '🏮', '🐢', '🦆'])),
@@ -1695,13 +1700,12 @@ export class App {
             h('div', null, h('span', null, 'Home match gate'), h('b.in', null, `+${fmt(gate)}`)),
             h('div', null, h('span', null, 'Prize per win'), h('b.in', null, `+${fmt(league.prize)}`)))),
         h('div.panel', null, h('h3', null, 'This season'), ledgerRows(c.ledger))) : null,
-      tab === 'legends' ? legendsPanel(c, me.colors) : null,
-      tab === 'history' ? historyPanel(c, me.colors) : null,
+      tab === 'history' ? h('div.stack', null, historyPanel(c, me.colors), c.legends?.length ? legendsPanel(c, me.colors) : null) : null,
       c.trophies.length ? h('div.cabinet', { style: 'margin-top:16px' }, ...c.trophies.map((t) => h('div.trophy', { title: `Season ${t.season}` }, h('span', null, t.tier >= 3 ? '🏆' : t.tier >= 2 ? '🥇' : t.tier >= 1 ? '🏅' : '🎖️'), h('b', null, t.title), h('i', null, `S${t.season}`)))) : null,
     );
   }
 
-  private clubTab: 'facilities' | 'sponsors' | 'money' | 'legends' | 'history' = 'facilities';
+  private clubTab: 'facilities' | 'money' | 'history' = 'money';
 
   /** Any club's file: identity, prestige, style, squad and your history with them. */
   private clubProfile(t: Team): void {
@@ -1746,13 +1750,15 @@ export class App {
 
   // --------------------------------------------------------------- news --
 
-  private newsFilter: 'all' | NewsKind = 'all';
+  private newsFilter: 'all' | 'mine' | 'league' = 'all';
 
   private newsScreen(): HTMLElement {
     const c = this.c;
     const lead = c.news.find((x) => x.headline);
-    const kinds: ['all' | NewsKind, string][] = [['all', '🗞️ All'], ['match', '⚔️ Matches'], ['league', '🏆 League'], ['club', '🏦 Club'], ['transfer', '✍️ Transfers'], ['injury', '🤕 Injuries'], ['money', '💰 Money'], ['gossip', '🗣️ Gossip']];
-    const items = c.news.filter((x) => x !== lead && (this.newsFilter === 'all' || (x.kind ?? 'club') === this.newsFilter));
+    // Three filters: everything, the stories about your club, and the rest of the league.
+    const kinds: [typeof this.newsFilter, string][] = [['all', '🗞️ All'], ['mine', '🏦 My club'], ['league', '🏆 League']];
+    const ours = (x: Career['news'][number]) => (x.kind ?? 'club') !== 'league' && (x.kind ?? 'club') !== 'gossip';
+    const items = c.news.filter((x) => x !== lead && (this.newsFilter === 'all' || (this.newsFilter === 'mine') === ours(x)));
     const ranks = c.phase === 'offseason' ? [] : powerRankings(c);
     const potw = playerOfTheWeek(c);
     const ad = CLASSIFIEDS[(c.season * 7 + c.week) % CLASSIFIEDS.length];
@@ -1822,6 +1828,7 @@ export class App {
       match, mode, mine, teams, bench, speed: this.settings.speed, tier: c.tier,
       preview: this.settings.skipIntros ? undefined : buildPreview({ c, fixture: f, mine }),
       showControls: firstPlay,
+      locks: { timeout: !this.unlocked('tactics'), sub: !this.unlocked('transfers'), calls: !this.unlocked('moves'), duelPick: !this.unlocked('drama') },
       onFinish: () => {
         this.inMatch = false;
         if (firstPlay) c.flags.controlsShown = true;
@@ -1963,7 +1970,7 @@ export class App {
       else {
         this.screen = 'hub';
         this.render();
-        if (c.flags.sponsorOffer && c.sponsors.length < 2) toast('New sponsor offers in the Club tab!', 'info', '🤝');
+        if (c.flags.sponsorOffer && c.sponsors.length < 2 && this.unlocked('club')) toast('New sponsor offers in the Club tab!', 'info', '🤝');
       }
     };
   }

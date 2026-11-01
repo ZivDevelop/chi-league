@@ -11,6 +11,7 @@ import { benderOvr } from '@/league/ratings';
 import { tg } from '@/league/traits';
 import type { Career, TeamColors } from '@/league/types';
 import { confetti, h, toast } from '../dom';
+import { flairBadge } from '../flair-art';
 import { crest, ELEMENT_ICON, portrait } from '../portrait';
 import { ui } from '../ui-sfx';
 
@@ -33,7 +34,7 @@ export const freeAgentsPanel = (c: Career, colors: TeamColors, onChange: () => v
       return h('div.mkt-row', null,
         html(portrait(b, colors, { size: 52, mood: 'neutral' })),
         h('div.mkt-who', null,
-          h('b', null, display(b)),
+          h('b', null, display(b), ' ', flairBadge(b)),
           h('span', null, `${ELEMENT_ICON[b.element]} ${b.name} · ${b.age}y`),
           h('span', null, `${b.career.matches} career matches${b.career.mvps ? ` · ${b.career.mvps} MVP` : ''}`)),
         h('div.mkt-ovr', null, h('b', null, String(benderOvr(b))), h('span', null, 'OVR')),

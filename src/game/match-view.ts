@@ -4,6 +4,7 @@
  * takes a seat), and the match HUD — score bug, team panels, territory,
  * commentary, banners, timeouts and substitutions.
  */
+import { flairOf } from '@/league/flair';
 import * as THREE from 'three';
 import { Bot } from '@/ai/bot';
 import { IMPACT, ARENA, FIGHTER } from '@/data/arena';
@@ -65,6 +66,8 @@ export interface MatchViewOptions {
    * the rival coach's dice) may touch the match.
    */
   net?: Room;
+  /** Coach controls a new career has not unlocked yet. Locked ones are not shown at all. */
+  locks?: { timeout?: boolean; sub?: boolean; calls?: boolean; duelPick?: boolean };
   onFinish(): void;
 }
 
@@ -411,6 +414,7 @@ export class MatchView implements FrameOwner {
   private makeView(i: number, f = this.world.fighters[i]): FighterView {
     const kit = this.kit[f.team ?? 0];
     const view = new FighterView(f, appearanceFor(this.match.benders[i], kit), hexNum(kit.primary));
+    view.setFlair(flairOf(this.match.benders[i], !!this.opts.net));
     this.engine.stage.shakeRoot.add(view.group);
     return view;
   }
@@ -543,7 +547,10 @@ export class MatchView implements FrameOwner {
     this.els.subBtn = h('button.btn.small', { onclick: () => this.openSub(), title: 'Substitute between rounds' }, '🔁 Sub');
     this.els.callBtn = h('button.btn.small.call-btn', { onclick: () => this.toggleWheel(), title: 'Team calls (G)' }, '📣 Calls');
     if (this.opts.net) { c.append(this.els.callBtn); return; }
-    c.append(this.els.callBtn, this.els.toBtn, this.els.subBtn);
+    const locks = this.opts.locks ?? {};
+    if (!locks.calls) c.append(this.els.callBtn);
+    if (!locks.timeout) c.append(this.els.toBtn);
+    if (!locks.sub) c.append(this.els.subBtn);
     if (this.humanSeat === undefined) c.append(h('button.btn.small', { onclick: () => this.skip(), title: 'Skip to result' }, '⏭️ Skip'));
     c.append(h('button.btn.small', { onclick: () => this.openPause(), title: 'Pause (Esc)' }, '⏸'));
   }
@@ -627,7 +634,7 @@ export class MatchView implements FrameOwner {
     if (this.humanSeat !== undefined && this.engine.input.pointerLocked) return;
     if (e.code === 'KeyS' && this.humanSeat === undefined && !this.opts.net) this.cycleSpeed();
     if (e.code === 'KeyC' && this.humanSeat === undefined) this.cycleCam();
-    if (e.code === 'KeyT' && !this.opts.net) this.openTimeout();
+    if (e.code === 'KeyT' && !this.opts.net && !this.opts.locks?.timeout) this.openTimeout();
   }
 
   // ---------------------------------------------------------- preshow --
@@ -720,7 +727,7 @@ export class MatchView implements FrameOwner {
    * with the mouse captured, so a call never costs you the fight.
    */
   private callKey(e: KeyboardEvent): boolean {
-    if (e.repeat) return false;
+    if (e.repeat || this.opts.locks?.calls) return false;
     if (this.wheel) {
       const n = Number(e.key);
       if (n >= 1 && n <= this.wheelPicks.length) { e.preventDefault(); this.wheelPicks[n - 1](); return true; }
@@ -959,7 +966,7 @@ export class MatchView implements FrameOwner {
       h('p.lead', null, `${this.opts.teams[0].name} ${this.world.round.teamWins?.[0] ?? 0} – ${this.world.round.teamWins?.[1] ?? 0} ${this.opts.teams[1].name}`),
       h('div.choices', null,
         this.choice('▶️', 'Resume', this.humanSeat !== undefined ? 'Back into the fight' : 'Keep watching', () => this.resume()),
-        this.match.timeoutsLeft[this.opts.mine] > 0 ? this.choice('⏱️', 'Call a timeout', 'Pep talk + tactics change', () => { this.closeModal?.(); this.closeModal = null; this.openTimeout(); }) : null,
+        this.match.timeoutsLeft[this.opts.mine] > 0 && !this.opts.locks?.timeout ? this.choice('⏱️', 'Call a timeout', 'Pep talk + tactics change', () => { this.closeModal?.(); this.closeModal = null; this.openTimeout(); }) : null,
         this.humanSeat !== undefined ? this.choice('🤖', 'Let the AI play', 'Hand your bender back to the coach', () => { this.closeModal?.(); this.closeModal = null; this.handToAi(); }) : null,
         this.choice('⏭️', 'Sim to the end', 'Skip straight to the result', () => { this.closeModal?.(); this.closeModal = null; this.skip(); }),
       ),
@@ -1685,7 +1692,7 @@ export class MatchView implements FrameOwner {
           else this.banner(e.winner === mine ? 'Round won!' : 'Round lost', e.winner === mine ? 'good' : 'bad');
           // Two rounds each: hold the clock and let the coach pick who goes into the ring.
           // Online the picks were settled when the match was built (each side's first human).
-          if (r(w).every((n) => n === LEAGUE_MATCH.roundsToWin - 1) && !this.opts.net) {
+          if (r(w).every((n) => n === LEAGUE_MATCH.roundsToWin - 1) && !this.opts.net && !this.opts.locks?.duelPick) {
             this.pauseSim();
             setTimeout(() => this.openDuelPick(), 1400);
           }
