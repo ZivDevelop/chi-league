@@ -531,7 +531,13 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 #hud .tut-pips i.on { background: var(--el, var(--gold)); transform: scale(1.2); }
 #hud .tut-gate { top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); padding: 16px 18px; }
 #hud .tut-gate p { margin: 6px 0 10px; color: var(--muted); font-weight: 600; }
-#hud .tut-skip { position: absolute; top: 16px; right: 16px; pointer-events: auto; }
+#hud .tut-card .tut-el { color: var(--text); font-style: italic; }
+#hud .tut-role { font-size: calc(12px * var(--ts, 1)); letter-spacing: 1px; text-transform: uppercase; color: var(--el, var(--gold)); font-weight: 800; }
+#hud .tut-key { display: inline-block; padding: 0 8px; border-radius: 8px; background: var(--el, var(--gold)); color: #0d0a15; font-size: 0.7em; vertical-align: middle; }
+#hud.tut-hud .tray .slot { transition: transform 0.15s var(--ease-pop), opacity 0.15s; }
+#hud.tut-hud .tray .slot.tut-focus { border-color: var(--el, var(--gold)); box-shadow: 0 0 16px var(--el, var(--gold)); transform: translateY(-6px) scale(1.08); }
+#hud.tut-hud .tray .slot:not(.tut-focus) { opacity: 0.5; }
+#hud .tut-skip {position: absolute; top: 16px; right: 16px; pointer-events: auto; }
 #hud .dmg { position: absolute; transform: translate(-50%, -50%); font-family: var(--display); color: #fff; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6); animation: dmg-float 0.85s ease-out forwards; pointer-events: none; }
 #hud .dmg.mine { color: var(--gold); }
 #hud .hurt { position: absolute; inset: 0; box-shadow: inset 0 0 120px rgba(255, 40, 60, 0.55); opacity: 0; transition: opacity 0.1s; }

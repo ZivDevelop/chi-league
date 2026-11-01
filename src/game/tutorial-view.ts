@@ -1,12 +1,12 @@
 /**
- * The first-run tutorial: the player tries each element on a training dummy
- * before founding a club. A bare 1v1 duel world, not a LeagueMatch: no rounds,
+ * The first-run tutorial: the player learns every move of each element on a
+ * training dummy before founding a club. A bare 1v1 duel world, not a LeagueMatch: no rounds,
  * zones or broadcast, just the real sim, effects and shoulder camera, so every
  * hit feels the way it will in a match.
  */
 import { FIGHTER } from '@/data/arena';
 import type { Appearance } from '@/data/appearance';
-import { ABILITY_SLOTS, SLOT_KEYS, abilityOf, type ElementId } from '@/data/elements';
+import { ABILITY_SLOTS, SLOT_KEYS, abilityOf, type AbilityDef, type AbilitySlot, type ElementId } from '@/data/elements';
 import { emptyCommand, type InputCommand } from '@/input/command';
 import { aimConvergence } from '@/render/camera';
 import { FighterView } from '@/render/fighter-view';
@@ -30,13 +30,20 @@ const STAGES: { element: ElementId; line: string }[] = [
   { element: 'earth', line: 'Heavy rocks and walls. Slow to swing, brutal when it lands.' },
   { element: 'air', line: 'Quick gusts that shove them around. Push them off the edge!' },
 ];
-const HITS = 3;
+/** Hits (or uses, for moves that don't hurt) each move asks for. */
+const GOAL: Record<AbilitySlot, number> = { primary: 2, secondary: 1, utility: 1, ultimate: 1 };
+const SLOT_ROLE: Record<AbilitySlot, string> = { primary: 'Main attack', secondary: 'Second attack', utility: 'Special move', ultimate: 'Ultimate' };
+/** Moves you hold down rather than tap. */
+const HELD = new Set<AbilityDef['kind']>(['channel', 'selfHeal', 'guard']);
+/** Casts without a hit before a move counts anyway: nobody gets stuck on a whiff. */
+const GIVE_UP = 4;
 const PLAYER = 0;
 const DUMMY = 1;
 /** Close enough that the first shot lands, far enough to see it fly. */
 const DUMMY_HOME = { x: 0, z: 3 };
 /** Mouse buttons spelled out on the ability tray. */
 const TRAY_KEY: Record<string, string> = { LMB: 'L-Click', RMB: 'R-Click' };
+const keyOf = (slot: AbilitySlot): string => TRAY_KEY[SLOT_KEYS[slot]] ?? SLOT_KEYS[slot];
 /** Straw hat and sackcloth: unmistakably not a bender. */
 const DUMMY_LOOK: Appearance = { outfit: 'wanderer', skin: '#d8b26a', armor: '#8a7a5c', cloth: '#c9a86a', trim: '#5a4a32', crest: false };
 
@@ -50,7 +57,11 @@ export class TutorialView implements FrameOwner {
   private readonly cross: HTMLElement;
   private gate: HTMLElement | null = null;
   private stage = -1;
-  private hits = 0;
+  private lesson = 0;
+  private progress = 0;
+  private tries = 0;
+  private lastSlot: AbilitySlot | null = null;
+  private lastCastAt = 0;
   private advancing = false;
   private started = false;
   private disposed = false;
@@ -112,8 +123,6 @@ export class TutorialView implements FrameOwner {
 
   private nextStage(): void {
     this.stage += 1;
-    this.hits = 0;
-    this.advancing = false;
     if (this.stage >= STAGES.length) { this.showDone(); return; }
     const { element } = STAGES[this.stage];
     // Same world, new bender: projectile ids keep counting, so effects never mix up.
@@ -126,19 +135,47 @@ export class TutorialView implements FrameOwner {
     this.engine.input.setYaw(f.yaw);
     this.rigYaw = f.yaw;
     this.tray.replaceChildren(...ABILITY_SLOTS.map((slot) =>
-      h('div.slot.ready', { 'data-slot': slot }, h('span.k', null, TRAY_KEY[SLOT_KEYS[slot]] ?? SLOT_KEYS[slot]), h('span.nm', null, abilityOf(f, slot).name))));
+      h('div.slot.ready', { 'data-slot': slot }, h('span.k', null, keyOf(slot)), h('span.nm', null, abilityOf(f, slot).name))));
+    this.hud.style.setProperty('--el', ELEMENT_COLOR[element]);
+    this.lesson = -1;
+    this.nextLesson();
+  }
+
+  /** One move at a time: L-Click, R-Click, E, then Q. */
+  private nextLesson(): void {
+    this.lesson += 1;
+    this.progress = 0;
+    this.tries = 0;
+    this.advancing = false;
+    if (this.lesson >= ABILITY_SLOTS.length) { this.nextStage(); return; }
+    // Every move starts with the dummy back on its spot, not wherever the last one threw it.
+    this.resetDummy();
+    const slot = this.slot();
+    this.tray.querySelectorAll<HTMLElement>('.slot').forEach((el) => el.classList.toggle('tut-focus', el.dataset.slot === slot));
     this.drawCard();
   }
 
+  private slot(): AbilitySlot { return ABILITY_SLOTS[this.lesson]; }
+  private move(): AbilityDef { return abilityOf(this.world.fighters[PLAYER], this.slot()); }
+  /** Heals, walls and shields can't be proven on a dummy's health bar: using them is enough. */
+  private hurts(): boolean { const d = this.move(); return d.damage > 0 || !!d.studioHits?.length; }
+
   private drawCard(): void {
     const { element, line } = STAGES[this.stage];
-    this.card.style.setProperty('--el', ELEMENT_COLOR[element]);
+    const slot = this.slot();
+    const def = this.move();
+    const key = keyOf(slot);
+    const goal = GOAL[slot];
+    const times = goal > 1 ? ` ${goal} times` : '';
+    const press = HELD.has(def.kind) ? `Hold ${key}` : `Press ${key}`;
     this.card.replaceChildren(
-      h('div.tut-step', null, `Element ${this.stage + 1} of ${STAGES.length}`),
-      h('div.tut-title', null, `${ELEMENT_ICON[element]} ${ELEMENT_NAME[element]}`),
-      h('p', null, line),
-      h('p.tut-goal', null, this.advancing ? 'Nice!' : `Hit the dummy ${HITS} times. Try every button below!`),
-      h('div.tut-pips', null, ...Array.from({ length: HITS }, (_, i) => h(`i${i < this.hits ? '.on' : ''}`))));
+      h('div.tut-step', null, `${ELEMENT_ICON[element]} ${ELEMENT_NAME[element]} · element ${this.stage + 1}/${STAGES.length} · move ${this.lesson + 1}/${ABILITY_SLOTS.length}`),
+      ...(this.lesson === 0 ? [h('p.tut-el', null, line)] : []),
+      h('div.tut-title', null, h('span.tut-key', null, key), ` ${def.name}`),
+      h('div.tut-role', null, SLOT_ROLE[slot]),
+      h('p', null, def.blurb),
+      h('p.tut-goal', null, this.advancing ? 'Nice!' : this.hurts() ? `${press} and hit the dummy${times}` : `${press} to try it${times}`),
+      h('div.tut-pips', null, ...Array.from({ length: goal }, (_, i) => h(`i${i < this.progress ? '.on' : ''}`))));
   }
 
   private showDone(): void {
@@ -152,7 +189,7 @@ export class TutorialView implements FrameOwner {
     ui.fanfare();
     this.gate = h('div.hint.tut-gate', null,
       h('div.tut-title', null, '🏆 You\'re ready!'),
-      h('p', null, 'You have bent all four elements. In a real match you lead a team of three, and the AI plays whoever you don\'t.'),
+      h('p', null, 'You have tried every move of all four elements. In a real match you lead a team of three, and the AI plays whoever you don\'t.'),
       h('button.btn.primary.big', { onclick: (e: Event) => { e.stopPropagation(); this.finish(); } }, 'Now found your club →'));
     this.hud.append(this.gate);
   }
@@ -165,7 +202,7 @@ export class TutorialView implements FrameOwner {
     this.card.hidden = true;
     this.gate = h('div.hint.tut-gate', null,
       h('div.tut-title', null, failed ? 'Mouse capture blocked' : this.stage === 0 && !this.started ? '🎯 Training Dummy' : '⏸ Paused'),
-      h('p', null, 'Try all four elements on a dummy before you found your club. It won\'t fight back.'),
+      h('p', null, 'Learn every move of all four elements on a dummy before you found your club. It won\'t fight back.'),
       controlsCard(),
       h('div.row', { style: 'justify-content:center;margin-top:10px' },
         h('button.btn.primary', { onclick: (e: Event) => { e.stopPropagation(); this.engine.input.requestLock(); } }, '🎮 Click to start'),
@@ -273,6 +310,7 @@ export class TutorialView implements FrameOwner {
     const sfx = this.engine.sfx;
     const w = this.world;
     for (const e of events) {
+      if (e.type === 'cast' && e.fighter === PLAYER) this.cast(e.ability);
       if (e.type === 'release' || e.type === 'arc') {
         const f = w.fighters[e.fighter];
         if (e.fighter === PLAYER) sfx.attack(f.element, e.type === 'release' && abilityOf(f, 'primary').id !== e.ability);
@@ -295,13 +333,27 @@ export class TutorialView implements FrameOwner {
     }
   }
 
+  private cast(ability: string): void {
+    const f = this.world.fighters[PLAYER];
+    this.lastSlot = ABILITY_SLOTS.find((s) => abilityOf(f, s).id === ability) ?? null;
+    this.lastCastAt = this.world.tick;
+    if (this.advancing || this.lastSlot !== this.slot()) return;
+    if (!this.hurts()) this.count();
+    else if (++this.tries >= GIVE_UP + this.progress) this.count(true);
+  }
+
+  /** A hit only counts for the move being taught, from its latest cast. */
   private landed(): void {
-    if (this.advancing) return;
-    this.hits += 1;
-    if (this.hits >= HITS) {
+    if (this.advancing || this.lastSlot !== this.slot() || this.world.tick - this.lastCastAt > ticks(4)) return;
+    this.count();
+  }
+
+  private count(all = false): void {
+    this.progress = all ? GOAL[this.slot()] : this.progress + 1;
+    if (this.progress >= GOAL[this.slot()]) {
       this.advancing = true;
       ui.good();
-      this.timer = window.setTimeout(() => { if (!this.disposed) this.nextStage(); }, 1300);
+      this.timer = window.setTimeout(() => { if (!this.disposed) this.nextLesson(); }, 1300);
     } else ui.soft();
     this.drawCard();
   }
