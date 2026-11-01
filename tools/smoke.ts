@@ -4,10 +4,11 @@
  *
  *   npx tsx tools/smoke.ts
  */
-import { ARENA, FALL_DEPTH, FIGHTER, MATCH } from '../src/data/arena';
-import { getAbility, type ElementId } from '../src/data/elements';
+import { ARENA, DUEL_RING, FALL_DEPTH, FIGHTER, MATCH } from '../src/data/arena';
+import { AVATAR, HARMONY_FULL } from '../src/data/avatar';
+import { abilityOf, getAbility, type ElementId } from '../src/data/elements';
 import { BUTTON, emptyCommand, type InputCommand } from '../src/input/command';
-import { TICK_RATE, type WorldState } from '../src/sim/types';
+import { TICK_RATE, ticks, type WorldState } from '../src/sim/types';
 import { applyDamage } from '../src/sim/combat';
 import { createWorld, step } from '../src/sim/world';
 
@@ -1406,6 +1407,68 @@ console.log('\n--- determinism ---');
     return `${f.pos.x.toFixed(9)}|${f.hp.toFixed(9)}|${w.projectiles.length}`;
   };
   check('the simulation is deterministic', replay() === replay());
+}
+
+// ==========================================================================
+console.log('--- avatar state ---');
+
+{
+  const press = (): InputCommand => { const c = idle(); c.buttons = BUTTON.avatar; return c; };
+  const avatarWorld = (): WorldState => { const w = liveWorld(31); w.avatar = true; return w; };
+
+  const w = avatarWorld();
+  const [a, b] = w.fighters;
+  a.spirit = AVATAR.maxSpirit - 1;
+  run(w, 1, press());
+  check('V does nothing on a meter one short of full', a.stance === undefined);
+  run(w, 1, idle());
+  a.spirit = AVATAR.maxSpirit;
+  run(w, 1, press());
+  check('V on a full meter goes Avatar in your own element', a.stance === a.element && !!a.avatarUsed && a.spirit === 0);
+
+  b.spirit = AVATAR.maxSpirit;
+  run(w, 1, idle(), press());
+  check('only one Avatar on the deck at a time', b.stance === undefined && !b.avatarUsed);
+
+  check('Q is the ordinary ultimate before all four pips are lit', abilityOf(a, 'ultimate').id !== 'four_nations');
+  run(w, ticks(AVATAR.entrySeconds) + 2, idle());
+  const before = a.stance;
+  const primary = idle(); primary.buttons = BUTTON.primary; primary.aimYaw = AIM_AT_OPPONENT;
+  for (let i = 0; i < 90 && a.stance === before; i++) step(w, [i % 2 === 0 ? primary : idle(), idle()]);
+  check('each cast turns the cycle to the next element', before === 'fire' && a.stance === 'air' && (a.harmony ?? 0) === 1, `${before} -> ${a.stance}`);
+  a.harmony = HARMONY_FULL;
+  a.ult = FIGHTER.maxUlt;
+  check('all four pips make Q into Four Nations (cast on a full ultimate, as ever)', abilityOf(a, 'ultimate').id === 'four_nations');
+
+  run(w, ticks(AVATAR.seconds + 2), idle());
+  check('the state runs out, into the comedown', a.stance === undefined && (a.exhaustedUntil ?? 0) > w.tick);
+  a.spirit = AVATAR.maxSpirit;
+  run(w, 1, idle());
+  run(w, 1, press());
+  check('once a match: a refilled meter does not go again', a.stance === undefined);
+}
+
+{
+  // The entry shove never puts anyone over: at the lethal edge it is nothing at all.
+  const shove = (gap: number): { moved: number; falling: boolean } => {
+    const w = liveWorld(32);
+    w.avatar = true;
+    const [a, b] = w.fighters;
+    const edge = w.round.ring ? DUEL_RING.radius : ARENA.halfLength;
+    b.pos.x = 0; b.pos.z = edge - gap;
+    a.pos.x = 0; a.pos.z = edge - gap - 1.5;
+    b.previousPos = { ...b.pos }; a.previousPos = { ...a.pos };
+    a.spirit = AVATAR.maxSpirit;
+    const start = b.pos.z;
+    const c = idle(); c.buttons = BUTTON.avatar;
+    step(w, [c, idle()]);
+    run(w, ticks(AVATAR.entrySeconds + 2), idle());
+    return { moved: Math.abs(b.pos.z - start), falling: b.falling };
+  };
+  const edge = shove(0.6);
+  const open = shove(6);
+  check('the entry burst shoves a bender with room', open.moved > 1, `moved ${open.moved.toFixed(2)}`);
+  check('the entry burst never rings out a bender at the edge', !edge.falling && edge.moved < 0.3, `moved ${edge.moved.toFixed(2)}`);
 }
 
 console.log(failures === 0 ? '\nAll sim checks passed.' : `\n${failures} check(s) FAILED.`);

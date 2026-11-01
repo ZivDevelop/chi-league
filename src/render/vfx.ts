@@ -1,4 +1,5 @@
 import { ARENA } from '@/data/arena';
+import { AVATAR } from '@/data/avatar';
 import * as THREE from 'three';
 import { flowingAttack } from './effects/flow';
 import {
@@ -37,6 +38,7 @@ interface SparkData {
 }
 
 const FIRE_CORE = 0xfff2cf;
+const AVATAR_BURST_RADIUS = AVATAR.burst.radius;
 const FIRE_MID = 0xffa53a;
 
 /**
@@ -208,6 +210,20 @@ export class Vfx implements EffectContext {
 
         case 'freeze':
           this.freezeBurst(world.fighters[e.fighter].pos.x, world.fighters[e.fighter].pos.z);
+          break;
+
+        case 'avatar':
+          this.avatarMoment(world, e.fighter, e.phase, e.stance);
+          break;
+
+        case 'avatarBroken': {
+          const f = world.fighters[e.fighter];
+          this.puff(f.pos.x, Math.max(0, f.y) + 1.1, f.pos.z, 0xdff4ff);
+          break;
+        }
+
+        case 'comboStage':
+          this.comboStage(e.pos.x, e.pos.z, e.yaw, e.stage, e.element);
           break;
 
         default:
@@ -1591,6 +1607,82 @@ export class Vfx implements EffectContext {
     }
 
     this.embers(x, 0.4, z, ultimate ? 40 : 16, ultimate ? 8 : 5, 0.9, p.spark);
+  }
+
+  /** The Avatar State: a pillar of light on entry, the shove, each turn of the cycle, the comedown. */
+  private avatarMoment(world: WorldState, id: number, phase: 'start' | 'burst' | 'stance' | 'end', stance?: ElementId): void {
+    const f = world.fighters[id];
+    if (!f) return;
+    const { x, z } = f.pos;
+    const white = 0xdff4ff;
+    if (phase === 'start') {
+      // A column of spirit light, rising and thinning over the windup.
+      const column = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.9, 14, 32, 1, true), fire(white, 0.55));
+      column.position.set(x, 7, z);
+      this.push(column, 0.95, (obj, _dt, k) => {
+        obj.scale.set(1 - k * 0.7, 0.3 + k * 0.9, 1 - k * 0.7);
+        setOpacity(obj, Math.sin(Math.PI * Math.min(1, k * 1.3)) * 0.9);
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 1.75, 64), glow(white, 0.8));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, 0.07, z);
+      this.push(ring, 0.9, (obj, _dt, k) => { obj.scale.setScalar(1.6 - k * 1.1); setOpacity(obj, k); });
+      this.embers(x, 0.2, z, 50, 3.5, 1.1, white);
+      return;
+    }
+    if (phase === 'burst') {
+      // The shove: a white wave, the four elements thrown off its rim.
+      this.shockwave(x, z, AVATAR_BURST_RADIUS, 'air', true);
+      const flash = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), fire(0xffffff, 0.9));
+      flash.position.set(x, 1.1, z);
+      this.push(flash, 0.35, (obj, _dt, k) => { obj.scale.setScalar(0.6 + k * 3); setOpacity(obj, (1 - k) * 0.9); });
+      (['fire', 'air', 'water', 'earth'] as ElementId[]).forEach((el, i) => {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        const px = x + Math.sin(a) * 1.4;
+        const pz = z + Math.cos(a) * 1.4;
+        if (el === 'earth') this.rubble(px, 0.3, pz, 10);
+        else this.embers(px, 1, pz, 24, 7, 0.8, paletteOf(el).spark);
+      });
+      return;
+    }
+    if (phase === 'stance' && stance) {
+      // The new element blooms around the hands for a beat.
+      const p = paletteOf(stance);
+      const bloom = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.05, 8, 48), fire(p.mid, 0.8));
+      bloom.rotation.x = Math.PI / 2;
+      bloom.position.set(x, Math.max(0, f.y) + 1.6, z);
+      this.push(bloom, 0.4, (obj, _dt, k) => { obj.scale.setScalar(0.5 + k * 1.1); setOpacity(obj, (1 - k) * 0.8); });
+      this.embers(x, Math.max(0, f.y) + 1.6, z, 12, 2.5, 0.5, p.spark);
+      return;
+    }
+    // The comedown: the light drains out as falling motes.
+    this.embers(x, Math.max(0, f.y) + 2, z, 30, 1.2, 1.2, white);
+  }
+
+  /** One stage of Four Nations, laid along the locked aim line. */
+  private comboStage(x: number, z: number, yaw: number, stage: number, element: ElementId): void {
+    const dir = yawToDir(yaw);
+    const p = paletteOf(element);
+    const at = (d: number) => ({ x: x + dir.x * d, z: z + dir.z * d });
+    if (element === 'earth') {
+      for (let i = 1; i <= 5; i++) { const q = at(i * 1.6); this.rubble(q.x, 0.2, q.z, 5); }
+    } else if (element === 'water') {
+      this.lash(x, 1.1, z, yaw, 8, 0.45, 'water');
+    } else if (element === 'fire') {
+      const q = at(0.9);
+      this.muzzleFlash(q.x, 1.15, q.z, p.mid);
+    } else {
+      const q = at(1.2);
+      this.vortex(q.x, q.z, 2.2, 'air', false);
+      const flash = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), fire(0xffffff, 0.8));
+      flash.position.set(q.x, 1.2, q.z);
+      this.push(flash, 0.3, (obj, _dt, k) => { obj.scale.setScalar(0.5 + k * 2.5); setOpacity(obj, (1 - k) * 0.8); });
+    }
+    // Every stage rings the caster's feet a little wider than the last.
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.05, 48), glow(p.mid, 0.85));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.06, z);
+    this.push(ring, 0.45, (obj, _dt, k) => { obj.scale.setScalar(1 + k * (1.5 + stage)); setOpacity(obj, (1 - k) * 0.85); });
   }
 
   /** Tidal Coil / Vacuum Vortex: a spiral showing which way it drags. */

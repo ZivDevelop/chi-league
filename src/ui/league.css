@@ -520,6 +520,20 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 #hud .you-bars .hb i { background: linear-gradient(90deg, #36c46c, #7af0a2); }
 #hud .you-bars .cb i { background: var(--info); }
 #hud .you-bars .ub i { background: var(--gold); }
+#hud .you-bars .sb { display: none; height: 5px; border-radius: 4px; background: rgba(0, 0, 0, 0.5); overflow: hidden; position: relative; border: 1px solid rgba(223, 244, 255, 0.2); }
+#hud .you-bars.has-spirit .sb, #hud .you-bars.avatar-on .sb { display: block; }
+#hud .you-bars .sb i { background: linear-gradient(90deg, #ff6a1f, #9fe6d0, #35b7e8, #c08a3e); }
+#hud .you-bars .sb.full { box-shadow: 0 0 12px #dff4ff; border-color: #dff4ff; animation: pulse 0.9s infinite; }
+#hud .you-bars.avatar-on .sb i { background: #f4fbff; box-shadow: 0 0 8px #dff4ff; }
+#hud .avatar-cue { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%) scale(0.7); opacity: 0; pointer-events: none; font-family: var(--display); font-size: calc(20px * var(--ts, 1)); letter-spacing: 2px; color: #f4fbff; text-shadow: 0 0 12px #7fd8ff; transition: opacity 0.2s, transform 0.2s var(--ease-pop); white-space: nowrap; }
+#hud .avatar-cue b { display: inline-block; padding: 1px 10px; margin-right: 4px; border-radius: 8px; background: #dff4ff; color: #0d1a2a; text-shadow: none; box-shadow: 0 0 18px #7fd8ff; }
+#hud .avatar-cue.on { opacity: 1; transform: translateX(-50%) scale(1); }
+#hud .avatar-cue.combo b { background: linear-gradient(90deg, #ff6a1f, #9fe6d0, #35b7e8, #c08a3e); }
+#hud .tray .slot[data-el="fire"] { border-color: #ff6a1f; }
+#hud .tray .slot[data-el="air"] { border-color: #9fe6d0; }
+#hud .tray .slot[data-el="water"] { border-color: #35b7e8; }
+#hud .tray .slot[data-el="earth"] { border-color: #c08a3e; }
+#hud.avatar-flash::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 40%, rgba(200, 236, 255, 0.55) 100%); animation: stand-flash 1.4s ease-out forwards; }
 #hud .hint { position: absolute; top: 120px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 10px; background: rgba(13, 10, 21, 0.8); font-size: calc(16px * var(--ts, 1)); font-weight: 700; pointer-events: auto; text-align: center; }
 #hud .tut-card { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); width: min(420px, calc(100vw - 32px)); padding: 12px 16px; border-radius: var(--r-sm); background: var(--glass); border: 2px solid var(--el, var(--line2)); text-align: center; box-shadow: var(--shadow); }
 #hud .tut-card p { margin: 4px 0; color: var(--muted); font-size: calc(14px * var(--ts, 1)); }

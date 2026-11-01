@@ -11,7 +11,7 @@
  * without handing it more burst damage.
  */
 import { hostile } from './context';
-import type { StatusSpec } from '@/data/elements';
+import { castElement, type StatusSpec } from '@/data/elements';
 import { applyStatus } from './combat';
 import { FIGHTER } from '@/data/arena';
 import type { Fighter, Hazard, WorldState } from './types';
@@ -39,7 +39,7 @@ export const spawnHazard = (
     id: world.nextHazardId++,
     owner: owner.id,
     y: owner.y,
-    element: owner.element,
+    element: castElement(owner),
     pos: { x, z },
     radius: spec.radius,
     dps: spec.dps,

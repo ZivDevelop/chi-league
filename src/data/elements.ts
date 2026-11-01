@@ -11,6 +11,7 @@
  *   - Chi, not cooldowns, is the primary limiter on offence.
  *   - Every matchup must land in a 45-55% win band at the Adept tier.
  */
+import { HARMONY_FULL } from './avatar';
 
 export type ElementId = 'fire' | 'water' | 'earth' | 'air';
 
@@ -215,6 +216,12 @@ export interface StudioHitbox {
 }
 
 export interface AbilityDef {
+  /**
+   * The element this move bends, when it is not the caster's own. Only the
+   * Avatar's Four Nations stages set it, so each stage colours and resolves as
+   * its own element.
+   */
+  element?: ElementId;
   studioLegMode?: 'grounded' | 'walking' | 'authored' | 'directional';
   studioDuration?: number;
   studioSequence?: { at:number; definition:AbilityDef }[];
@@ -370,6 +377,12 @@ export interface LoadoutOwner {
   studioBeat?: number;
   element: ElementId;
   loadout: Loadout;
+  /** Avatar State: the element bent right now. Unset outside the state. */
+  stance?: ElementId;
+  /** Avatar State: which elements have been cast this state (see HARMONY_BIT). */
+  harmony?: number;
+  /** The element of the cast in flight, fixed when it began. */
+  castElement?: ElementId;
 }
 
 /** Water's frost mechanic: this many stacks roots the victim. */
@@ -1512,7 +1525,7 @@ const ultShot = (def: Partial<AbilityDef> & Pick<AbilityDef, 'id' | 'name' | 'bl
   ...def,
 });
 
-const LEAGUE_ULTIMATES: [ElementId, AbilityDef][] = [
+export const LEAGUE_ULTIMATES: [ElementId, AbilityDef][] = [
   ['fire', ultShot({
     id: 'phoenix_volley', name: 'Phoenix Volley', castTime: 1.15, damage: 20, knockback: 13,
     spread: { count: 5, angle: 0.13 },
@@ -1566,6 +1579,64 @@ const LEAGUE_ULTIMATES: [ElementId, AbilityDef][] = [
   })],
 ];
 for (const [id, def] of LEAGUE_ULTIMATES) ARENA_VARIANTS.push([id, 'ultimate', def]);
+
+/**
+ * FOUR NATIONS: the Avatar State's combo. It replaces the ultimate once a
+ * bender has cast all four elements inside one Avatar State (see data/avatar.ts).
+ *
+ * It is four ordinary ultimates' worth of mechanics on one ultimate's budget.
+ * The four stages fire down one locked line, each setting up the next: earth
+ * lifts, water pins, fire burns, air throws. Totals are held to the ceiling the
+ * avatar check enforces: damage at most 1.25x the hardest single ultimate
+ * (Mountain Ram, 28) and the finisher's shove no more than Cyclone Cannon's 22.
+ *
+ * The counterplay is the line. The aim locks on the first stage, so stepping
+ * out of it sideways during the one-second charge dodges the lot, and a
+ * stagger in the charge cancels the whole thing.
+ */
+const comboStage = (element: ElementId, def: Partial<AbilityDef> & Pick<AbilityDef, 'id' | 'name' | 'blurb'>): AbilityDef =>
+  ultShot({ element, castTime: 0, recovery: 0.3, projectile: undefined, ...def } as AbilityDef);
+
+export const FOUR_NATIONS_STAGES: AbilityDef[] = [
+  comboStage('earth', {
+    id: 'four_nations_earth', name: 'Four Nations: Earth', damage: 6, poiseDamage: 30, knockback: 1,
+    projectile: { speed: 40, radius: 0.85, lifetime: 0.4, height: 0.35, body: 'boulder', pierce: true },
+    status: { rootSeconds: 1.2 },
+    blurb: 'Stone closes over the feet of whoever stands on the line. They are not going anywhere.',
+  }),
+  comboStage('water', {
+    id: 'four_nations_water', name: 'Four Nations: Water', damage: 6, poiseDamage: 20, knockback: 1,
+    projectile: { speed: 36, radius: 0.95, lifetime: 0.45, height: 0.8, body: 'crescent', pierce: true },
+    status: { slow: 0.5, slowSeconds: 1.5 },
+    blurb: 'A frost wave down the same line, so even a bender who breaks the stone wades out.',
+  }),
+  comboStage('fire', {
+    id: 'four_nations_fire', name: 'Four Nations: Fire', damage: 10, poiseDamage: 25, knockback: 2,
+    // A lance, not a hairline: as wide as the other stages, so the line is one line.
+    projectile: { speed: 60, radius: 0.85, lifetime: 0.3, height: 1.05, body: 'plasma', pierce: true },
+    status: { burnSeconds: 2 },
+    blurb: 'A lance of lightning down the line.',
+  }),
+  comboStage('air', {
+    id: 'four_nations_air', name: 'Four Nations: Air', damage: 9, poiseDamage: 40, knockback: 20, recovery: 0.35,
+    combat: { ...ULTIMATE, hitstop: 6 / 60 }, hitstop: 6 / 60,
+    projectile: { speed: 34, radius: 0.7, lifetime: 0.5, height: 1.05, body: 'crescent', growth: 1.2, pierce: true },
+    blurb: 'A cyclone fired after them. This is the one that throws.',
+  }),
+];
+
+/** When each stage goes off, in seconds from the press. The first is the end of the charge. */
+const FOUR_NATIONS_BEATS = [1.0, 1.35, 1.7, 2.05];
+
+export const FOUR_NATIONS: AbilityDef = ultShot({
+  id: 'four_nations', name: 'Four Nations', castTime: 1.0, recovery: 0.35,
+  // What the HUD and the bots read: the reach and speed of the throw at the end.
+  damage: 31, knockback: 20,
+  projectile: FOUR_NATIONS_STAGES[3].projectile,
+  studioDuration: 2.45,
+  studioSequence: FOUR_NATIONS_STAGES.map((definition, i) => ({ at: FOUR_NATIONS_BEATS[i], definition })),
+  blurb: 'All four elements down one line: earth pins, water slows, fire burns, air throws. Ends the Avatar State.',
+});
 
 /**
  * Techniques nobody walks into the league holding: a bender only gets these by
@@ -1879,6 +1950,7 @@ export const slotOptions = (id: ElementId, slot: AbilitySlot): AbilityDef[] =>
   KITS[id].options[slot];
 
 export const abilityById = (id: ElementId, abilityId: string): AbilityDef | undefined => {
+  if (abilityId === FOUR_NATIONS.id) return FOUR_NATIONS;
   for (const slot of ABILITY_SLOTS) {
     const found = KITS[id].options[slot].find((def) => def.id === abilityId);
     if (found) return found;
@@ -1924,8 +1996,33 @@ export const randomLoadout = (id: ElementId, rand: () => number): Loadout => {
  * and the renderer resolves through this — `getAbility` only ever describes the
  * default kit, which is not what anyone is actually holding.
  */
-export const abilityOf = (owner: LoadoutOwner, slot: AbilitySlot): AbilityDef =>
-  abilityById(owner.element, owner.loadout[slot]) ?? KITS[owner.element].abilities[slot];
+export const abilityOf = (owner: LoadoutOwner, slot: AbilitySlot): AbilityDef => {
+  if (owner.stance) {
+    // In the Avatar State every button is the stance's staple, and four lit
+    // elements turn the ultimate into the combo.
+    if (slot === 'ultimate' && owner.harmony === HARMONY_FULL) return FOUR_NATIONS;
+    if (owner.stance !== owner.element) return KITS[owner.stance].abilities[slot];
+  }
+  return abilityById(owner.element, owner.loadout[slot]) ?? KITS[owner.element].abilities[slot];
+};
+
+/**
+ * Finds a move by id across everything this fighter can bend right now: their
+ * own kit, and in the Avatar State the other three staples. A cast that began
+ * in one stance still resolves after the stance has moved on.
+ */
+export const ownAbilityById = (owner: LoadoutOwner, abilityId: string): AbilityDef | undefined => {
+  const own = abilityById(owner.element, abilityId);
+  if (own || !owner.stance) return own;
+  for (const e of PLAYABLE_ELEMENTS) {
+    const found = ABILITY_SLOTS.map((slot) => KITS[e].abilities[slot]).find((def) => def.id === abilityId);
+    if (found) return found;
+  }
+  return undefined;
+};
+
+/** The element a fighter's current cast bends: the stance it began in, else their own. */
+export const castElement = (owner: LoadoutOwner): ElementId => owner.castElement ?? owner.stance ?? owner.element;
 
 /** The equipped ability driving a fighter's current cast, if any. */
 export const activeAbilityOf = (
@@ -1937,7 +2034,8 @@ export const activeAbilityOf = (
     const def = abilityOf(owner, slot);
     if (def.id === abilityId) return studioStepOf(owner, def);
   }
-  return null;
+  const other = ownAbilityById(owner, abilityId);
+  return other ? studioStepOf(owner, other) : null;
 };
 
 /**

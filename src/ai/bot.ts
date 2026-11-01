@@ -2,6 +2,7 @@ import { ARENA, DUEL_RING, FIGHTER, distanceToDrop } from '@/data/arena';
 import { abilityOf, type AbilityDef, type ElementId } from '@/data/elements';
 import { BUTTON, emptyCommand, type InputCommand } from '@/input/command';
 import { blockedByWall } from '@/sim/obstacles';
+import { canGoAvatar } from '@/sim/avatar';
 import { hostile } from "@/sim/context";
 import type { Fighter } from "@/sim/types";
 import { random, randomSpread, type RngState } from '@/sim/rng';
@@ -294,6 +295,22 @@ export class Bot {
       }
     }
 
+    // --- avatar ----------------------------------------------------------
+    // A full Spirit meter goes off when it matters: behind on rounds, or with a
+    // foe close enough to feel the entry burst. Not on a last sliver of health
+    // (ten seconds of Avatar is wasted on a bender about to drop) and never with
+    // the back to an edge, since the windup leaves the bender a sitting target.
+    if (canGoAvatar(world, me) && edgeGap(world, me.pos.x, me.pos.z) > 4) {
+      const wins = world.round.teamWins ?? [0, 0];
+      const t = me.team ?? 0;
+      const healthy = me.hp >= (me.maxHp ?? FIGHTER.maxHp) * 0.4;
+      const urgent = healthy && (wins[t] < wins[1 - t] || distance < 8);
+      if (urgent && random(rng) < 0.02 + 0.06 * this.tier.ultDiscipline) {
+        cmd.buttons |= BUTTON.avatar;
+        return cmd;
+      }
+    }
+
     // --- offence ---------------------------------------------------------
     cmd.buttons |= this.chooseAttack(world, rng, distance);
 
@@ -325,8 +342,8 @@ export class Bot {
     // Personality then bends that band: a Rushdown crowds in, a Zoner hangs back,
     // so the range a player has to solve is no longer fixed per element.
     let home = meleePrimary
-      ? Math.min(HOME_RANGE[me.element], (myPrimary.range ?? 6) * 0.68)
-      : HOME_RANGE[me.element] * this.persona.rangeBias;
+      ? Math.min(HOME_RANGE[me.stance ?? me.element], (myPrimary.range ?? 6) * 0.68)
+      : HOME_RANGE[me.stance ?? me.element] * this.persona.rangeBias;
     const counter = abilityOf(foe, 'utility');
     if (meleePrimary && counter.kind === 'aoe' && (myPrimary.range ?? 6) > (counter.radius ?? 4) + 1) {
       home = Math.min((myPrimary.range ?? 6) - 0.5, (counter.radius ?? 4) + 1.5);
@@ -352,7 +369,7 @@ export class Bot {
       // pressure, in which case retreating is just losing slowly. A melee
       // primary counts: backing off does not save Tide, it only stops it
       // dealing damage at all.
-      this.committedRange = me.element === 'earth' || meleePrimary ? home : home + 3;
+      this.committedRange = (me.stance ?? me.element) === 'earth' || meleePrimary ? home : home + 3;
     } else if (
       // Anyone holding a cone commits to its range when they have the chi to
       // spend there — Fire's jet, and now Gale's Tempest, which is otherwise
@@ -724,6 +741,8 @@ export class Bot {
 
 /** How far an ultimate can reach, whatever shape it comes in. */
 const ultimateReach = (ult: AbilityDef): number => {
+  // Four Nations: the earth stage is the shortest, and every stage has to land.
+  if (ult.id === 'four_nations') return 11;
   switch (ult.kind) {
     case 'hitscan':
       return ult.range ?? 30;

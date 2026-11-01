@@ -24,6 +24,7 @@ import { LEAGUE_MATCH, SPLASH_DEPTH, territory, zoneLine } from '@/sim/zones';
 import type { LeagueMatch, PepTalk, TeamCall } from '@/league/match';
 import type { PreviewCard } from '@/league/preview';
 import { LAST_STAND, PEP_TALKS } from '@/league/match';
+import { AVATAR } from '@/data/avatar';
 import type { Bender, Tactics, Team, TeamColors } from '@/league/types';
 import { benderOvr } from '@/league/ratings';
 import { esc, h, modal, toast } from '@/ui/dom';
@@ -525,10 +526,11 @@ export class MatchView implements FrameOwner {
   private buildPlayerHud(root: HTMLElement): void {
     this.els.cross = h('div.crosshair');
     this.els.tray = h('div.tray');
-    this.els.you = h('div.you-bars', null, h('div.hb', null, (this.els.yh = h('i'))), h('div.cb', null, (this.els.yc = h('i'))), h('div.ub', null, (this.els.yu = h('i'))));
+    this.els.you = h('div.you-bars', null, h('div.hb', null, (this.els.yh = h('i'))), h('div.cb', null, (this.els.yc = h('i'))), h('div.ub', null, (this.els.yu = h('i'))), h('div.sb', { title: 'Spirit: full, press V to go Avatar (once a match)' }, (this.els.ys = h('i'))));
     this.els.clutchCue = h('div.clutch-cue', null, h('b', null, 'SHIFT'), ' SAVE!');
+    this.els.avatarCue = h('div.avatar-cue');
     this.els.saveChip = h('div.save-chip', { title: 'Edge save: Shift as you go over the edge. Once a round.' });
-    root.append(this.els.cross, this.els.you, this.els.tray, this.els.clutchCue, this.els.saveChip);
+    root.append(this.els.cross, this.els.you, this.els.tray, this.els.clutchCue, this.els.avatarCue, this.els.saveChip);
     this.buildTray();
   }
 
@@ -657,7 +659,35 @@ export class MatchView implements FrameOwner {
       const beat = Math.ceil(st.left);
       if (st.left > 0 && beat <= 3 && beat !== this.lastBeat[i]) { this.lastBeat[i] = beat; this.engine.sfx.heartbeat(); }
     });
+    if (this.world.fighters.some((f) => f.stance !== undefined)) surging = true;
     if (surging !== this.surgeMusic) { this.surgeMusic = surging; this.engine.sfx.setSurge(surging); }
+  }
+
+  private flashHud(cls: string): void {
+    this.hud.classList.remove(cls);
+    void this.hud.offsetWidth;
+    this.hud.classList.add(cls);
+  }
+
+  /** The Avatar State on the broadcast: the rise, the shove, every turn of the cycle. */
+  private presentAvatar(seat: number, phase: 'start' | 'burst' | 'stance' | 'end', elapsed: number, kick: (amount: number) => void): void {
+    const f = this.world.fighters[seat];
+    const sfx = this.engine.sfx;
+    if (phase === 'stance') { if (f.stance) sfx.avatarTurn(f.stance); return; }
+    if (phase === 'burst') { sfx.avatarBurst(); kick(0.35); this.engine.stage.cheer(1); return; }
+    if (phase === 'end') return;
+    const ours = (f.team ?? 0) === this.opts.mine;
+    const who = short(this.match.benders[seat]).toUpperCase();
+    const mine = seat === this.humanSeat;
+    this.banner(mine ? 'AVATAR STATE' : `${who}: AVATAR STATE`, ours ? 'good' : 'bad',
+      mine ? `${AVATAR.seconds}s · every cast turns the cycle · all four lights + full ultimate: Q = Four Nations` : ours ? 'All four elements · cover them!' : 'All four elements · knock them out of it!');
+    sfx.avatarRise();
+    announcer.say([...this.elVo(seat), 'unstoppable'], 3);
+    this.engine.stage.cheer(1.3);
+    this.flashHud('avatar-flash');
+    // Slow-mo only offline: in lockstep the clocks must not drift between machines' screens.
+    if (!this.opts.net) this.slowMo(elapsed, 0.8, 0.3);
+    if (this.broadcasting) this.director.cue('ultimate', seat, seat, elapsed);
   }
 
   private banner(text: string, tone: 'good' | 'bad' | '' = '', small = ''): void {
@@ -993,7 +1023,7 @@ export class MatchView implements FrameOwner {
     this.humanSeat = undefined;
     this.started = true;
     this.paused = false;
-    this.els.cross?.remove(); this.els.tray?.remove(); this.els.you?.remove(); this.els.saveChip?.remove(); this.els.clutchCue?.remove();
+    this.els.cross?.remove(); this.els.tray?.remove(); this.els.you?.remove(); this.els.saveChip?.remove(); this.els.clutchCue?.remove(); this.els.avatarCue?.remove();
     this.engine.camera.camera.fov = 48;
     this.engine.camera.camera.updateProjectionMatrix();
     this.buildRows();
@@ -1684,10 +1714,30 @@ export class MatchView implements FrameOwner {
       this.els.saveChip.classList.toggle('used', !!f.clutchUsed);
       // Over the edge with the save in hand: tell them, loudly, now.
       this.els.clutchCue.classList.toggle('on', f.falling && !f.clutch && !f.clutchUsed && f.state !== 'down' && f.y > SPLASH_DEPTH && w.round.phase === 'fight');
+      // Spirit, then the surge clock while it lasts; the cue says which key does what right now.
+      const av = this.match.avatarOf(human);
+      this.els.you.classList.toggle('has-spirit', !!av && !av.used);
+      this.els.you.classList.toggle('avatar-on', !!av?.active);
+      if (av) {
+        this.els.ys.style.transform = `scaleX(${av.active ? av.left / av.total : av.used ? 0 : av.spirit})`;
+        this.els.ys.parentElement!.classList.toggle('full', av.ready);
+        const cue = av.ready ? 'V|AVATAR STATE' : av.combo && f.ult >= FIGHTER.maxUlt && w.round.phase === 'fight' ? 'Q|FOUR NATIONS' : '';
+        if (this.els.avatarCue.dataset.cue !== cue) {
+          this.els.avatarCue.dataset.cue = cue;
+          const [k, label] = cue.split('|');
+          this.els.avatarCue.replaceChildren(...(cue ? [h('b', null, k), ` ${label}`] : []));
+        }
+        this.els.avatarCue.classList.toggle('on', !!cue);
+        this.els.avatarCue.classList.toggle('combo', cue.startsWith('Q'));
+      }
       for (const slot of ABILITY_SLOTS) {
         const el = this.els.tray.querySelector<HTMLElement>(`[data-slot="${slot}"]`);
         if (!el) continue;
         const def = abilityOf(f, slot);
+        // In the Avatar State the moves change with the cycle.
+        const nm = el.querySelector<HTMLElement>('.nm');
+        if (nm && nm.textContent !== def.name) nm.textContent = def.name;
+        el.dataset.el = f.stance ?? '';
         const cd = el.querySelector<HTMLElement>('.cd')!;
         if (slot === 'ultimate') {
           const charged = f.ult >= FIGHTER.maxUlt;
@@ -1761,6 +1811,28 @@ export class MatchView implements FrameOwner {
             sfx.connect(e.weight);
             if (e.weight > 0.75) this.engine.camera.addPunch(0.26);
           }
+          break;
+        }
+        case 'avatar':
+          this.presentAvatar(e.fighter, e.phase, elapsed, kick);
+          break;
+        case 'comboStage': {
+          // Each stage lands harder than the last; the air finisher gets the flash.
+          sfx.impact(e.element, 0.8 + e.stage * 0.25);
+          kick(0.08 + e.stage * 0.06);
+          if (e.stage === 3) {
+            stage.cheer(1.2);
+            this.flashHud('avatar-flash');
+            if (!this.opts.net) this.slowMo(elapsed, 0.5, 0.35);
+          }
+          break;
+        }
+        case 'avatarBroken': {
+          const ours = (w.fighters[e.fighter].team ?? 0) === mine;
+          const who = short(this.match.benders[e.fighter]).toUpperCase();
+          this.banner(e.fighter === human ? 'YOUR CYCLE IS BROKEN' : `${who}'S CYCLE IS BROKEN`, ours ? 'bad' : 'good',
+            'Rung out as the Avatar · spent for the rest of the match');
+          stage.cheer(1.3);
           break;
         }
         case 'block':

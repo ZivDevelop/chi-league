@@ -53,6 +53,8 @@ export interface Bender {
     damage?: number; taken?: number; parries?: number; ringOuts?: number; ratingSum?: number; rated?: number;
     /** Rounds won alone on a Last Stand. */
     stands?: number;
+    /** Times gone Avatar. */
+    avatars?: number;
     best?: MatchLine;
     /** The most recent matches, newest first (capped). */
     log?: MatchLine[];

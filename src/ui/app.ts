@@ -9,6 +9,7 @@ import { flairTier, refreshFlair, TIER_INFO } from '@/league/flair';
 import { flairBadge, flairLine } from './flair-art';
 import { ABILITY_SLOTS, MOVE_BOOK, abilityById, type AbilityDef, type AbilitySlot, type ElementId } from '@/data/elements';
 import { Engine } from '@/game/engine';
+import { AVATAR } from '@/data/avatar';
 import { MatchView } from '@/game/match-view';
 import { TutorialView } from '@/game/tutorial-view';
 import { announcer } from '@/audio/announcer';
@@ -70,13 +71,14 @@ const sectionOf = (s: Screen): number => NAV.findIndex((n) => n.tabs.some(([id])
  * all at once. Week 1 is just the squad, the table and the match; the deeper
  * systems arrive mid-season. Locked things are hidden, not shown with a 🔒.
  */
-type Feature = 'training' | 'tactics' | 'transfers' | 'moves' | 'club' | 'tree' | 'finetune' | 'drama';
+type Feature = 'training' | 'tactics' | 'transfers' | 'moves' | 'club' | 'avatar' | 'tree' | 'finetune' | 'drama';
 const UNLOCKS: Record<Feature, { week: number; icon: string; name: string; text: string; screen?: Screen }> = {
   training: { week: 2, icon: '💪', name: 'Training', screen: 'train', text: 'Spend Training Points on short drill mini-games to raise your benders\' stats. You get more points every week.' },
   tactics: { week: 3, icon: '📋', name: 'Tactics', screen: 'tactics', text: 'Pick a playbook for the team and a role for each starter. In matches you can now call a ⏱️ Timeout too.' },
   transfers: { week: 4, icon: '🔭', name: 'Transfers', screen: 'scout', text: 'Scout and sign new benders, and answer offers for yours. A 4th bender on the bench covers injuries and lets you 🔁 Sub in matches.' },
   moves: { week: 5, icon: '🌀', name: 'Moves', screen: 'moves', text: 'Teach your benders new moves and pick one per slot. In matches you can now give 📣 Calls to your team.' },
   club: { week: 6, icon: '🏦', name: 'Club', screen: 'club', text: 'Your money, sponsors and facilities. Build a gym or a dojo, but mind the weekly upkeep.' },
+  avatar: { week: AVATAR.unlockWeek, icon: '🌀', name: 'Avatar State', text: 'Fighting fills every bender\'s ✨ Spirit meter. When it is full, press V to go Avatar for 10 seconds: every move cycles fire → air → water → earth. Cast all four and, with a full ultimate, Q unleashes the Four Nations combo. Once per match, for everyone, rivals included.' },
   tree: { week: 7, icon: '🌳', name: 'Skill Tree', screen: 'tree', text: 'Mid-season! Spend Skill Points under Training → Skill Tree on upgrades that power up the whole club for good. Win +2, loss +1.' },
   finetune: { week: 7, icon: '🎛️', name: 'Tactics fine-tuning', screen: 'tactics', text: 'Under Team → Tactics you can now fine-tune aggression, tempo, targets and more. The defaults are fine.' },
   drama: { week: 8, icon: '📰', name: 'News & squad life', screen: 'news', text: 'The papers, the Board\'s demands, team talks and squad bonds. Your benders have opinions now, and in a 2–2 decider you pick who duels.' },

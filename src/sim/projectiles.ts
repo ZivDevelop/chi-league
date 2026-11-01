@@ -1,7 +1,7 @@
 import { launchVelocity } from './aim';
 import { targets, hostile } from './context';
 import { distanceToEdge } from '@/data/arena';
-import type { AbilityDef } from '@/data/elements';
+import { castElement, type AbilityDef } from '@/data/elements';
 import { BLOCK_PARRY_WINDOW, applyDamage, rewardParry } from './combat';
 import { spawnHazard } from './hazards';
 import { overlapsHeight } from './fighter';
@@ -161,7 +161,7 @@ const spawnOne = (
     id: world.nextProjectileId++,
     owner: f.id,
     ability: def.id,
-    element: f.element,
+    element: castElement(f),
     pos: {
       x: f.pos.x + dir.x * offset + right.x * hand,
       z: f.pos.z + dir.z * offset + right.z * hand,

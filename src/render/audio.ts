@@ -738,6 +738,28 @@ export class Sfx {
     this.gong(123, 0.26, 0.9);
   }
 
+  /** Going Avatar: a choir-like chord swelling up an octave, then the shove. */
+  avatarRise(): void {
+    for (const [i, hz] of [130.8, 196, 261.6, 329.6].entries()) {
+      this.tone({ duration: 1.1, gain: 0.11, from: hz, to: hz * 2, type: 'triangle', delay: i * 0.05, send: 1 });
+    }
+    this.hiss({ duration: 0.95, gain: 0.16, type: 'bandpass', from: 400, to: 5200, q: 1.2, send: 1 });
+    this.gong(65, 0.3, 0.9);
+  }
+
+  /** The entry shockwave going off. */
+  avatarBurst(): void {
+    this.tone({ duration: 0.6, gain: 0.4, from: 90, to: 30, type: 'sine', send: 1 });
+    this.hiss({ duration: 0.7, gain: 0.32, type: 'lowpass', from: 3000, to: 120, send: 1 });
+  }
+
+  /** A turn of the element cycle: a bright chime, pitched per element. */
+  avatarTurn(element: ElementId): void {
+    const hz = { fire: 784, air: 988, water: 659, earth: 523 }[element];
+    this.tone({ duration: 0.35, gain: 0.12, from: hz, to: hz, type: 'sine', send: 1 });
+    this.tone({ duration: 0.3, gain: 0.06, from: hz * 1.5, to: hz * 1.5, type: 'sine', delay: 0.04, send: 1 });
+  }
+
   /** One heartbeat, for the last seconds of a surge. */
   heartbeat(): void {
     this.tone({ duration: 0.18, gain: 0.32, from: 70, to: 40, type: 'sine' });
