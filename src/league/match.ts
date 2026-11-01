@@ -99,6 +99,12 @@ export interface MatchOptions {
   humanSeat?: number;
   /** Play-mode difficulty: sharpens or softens the rival bots' reactions, never their stats. */
   difficulty?: PlayDifficulty;
+  /**
+   * Online play: every seat driven by a human somewhere, fed through tickWith().
+   * Every machine builds the match from the same options, so nothing here may
+   * depend on which of those humans is local (humanSeat stays unset).
+   */
+  humanSeats?: number[];
 }
 
 const ELEMENT_WORD: Record<ElementId, string> = { fire: 'firebender', water: 'waterbender', earth: 'earthbender', air: 'airbender' };
@@ -158,7 +164,7 @@ export class LeagueMatch {
     this.basePower = this.world.fighters.map((f) => f.powerScale ?? 1);
     this.rng = createRng(seed ^ 0x5eed);
     this.bots = this.benders.map((b, i) => {
-      if (i === options.humanSeat) return null;
+      if (i === options.humanSeat || options.humanSeats?.includes(i)) return null;
       const team = i < home.lineup.length ? home.team : away.team;
       return new Bot(i, tierOf(b, stats[i], team.tactics), personaFor(b));
     });
@@ -177,6 +183,11 @@ export class LeagueMatch {
     this.calls[0].formation = this.planFor(0).shape;
     this.calls[1].formation = this.planFor(1).shape;
     this.world.fighters.forEach((_, i) => this.rebuildSeat(i));
+    if (options.humanSeats) {
+      // Online the 2–2 decider has no coach to ask: each side sends its first human.
+      const first = (t: number) => options.humanSeats!.find((s) => this.teamOfFighter(s) === t) ?? null;
+      this.world.round.deciderPick = [first(0), first(1)];
+    }
     this.say(0, `${home.team.name} vs ${away.team.name}! Benders, take your zones!`, 'hype');
     const [ph, pa] = [this.planFor(0).playbook, this.planFor(1).playbook];
     const edge = matchup(ph, pa);
@@ -205,6 +216,30 @@ export class LeagueMatch {
     this.observe();
     this.watchForm();
     this.releaseFocus();
+  }
+
+  /**
+   * Online: advance one tick with a command for every human seat (null for a
+   * seat whose command is neutral). Bots think in seat order exactly as tick()
+   * does, so every machine fed the same commands stays in step.
+   */
+  tickWith(commands: (InputCommand | null)[]): void {
+    const w = this.world;
+    const inputs = this.bots.map((bot, i) => (bot ? bot.think(w, w.rng) : commands[i] ?? emptyCommand()));
+    this.applyRuntimeQuirks();
+    step(w, inputs);
+    this.observe();
+    this.watchForm();
+    this.releaseFocus();
+  }
+
+  /** Online: a player left, so the AI takes their bender for the rest of the match. */
+  dropToBot(seat: number): void {
+    if (this.bots[seat]) return;
+    const side = this.sideOf(this.teamOfFighter(seat));
+    this.bots[seat] = new Bot(seat, tierOf(this.benders[seat], effectiveStats(this.benders[seat]), side.team.tactics), personaFor(this.benders[seat]));
+    this.rebuildSeat(seat);
+    this.say(this.world.tick, `${this.nameOf(seat)} lost connection. The AI takes over!`, 'bad', this.teamOfFighter(seat));
   }
 
   /** Runs flat out to the end. Returns ticks simulated. */
@@ -530,6 +565,13 @@ export class LeagueMatch {
           bot.targetPolicy = 'focus';
           bot.focusId = human;
         }
+      } else if (this.options.humanSeats?.length) {
+        // Online: the same edge for every bot on both sides, and nobody singled out.
+        const sharp = { ...stats };
+        for (const s of STAT_IDS) sharp[s] = Math.min(99, sharp[s] + PLAY_MODE_EDGE);
+        bot.setTier(tacticalTier(tierOf(this.benders[i], sharp, { ...seatTactics, aggression: Math.max(55, seatTactics.aggression) }), plan));
+        f.powerScale *= 1.04;
+        this.basePower[i] = f.powerScale;
       }
     }
     this.applyCalls(i);

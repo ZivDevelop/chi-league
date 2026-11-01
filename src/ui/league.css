@@ -1295,3 +1295,26 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 .aw { display: inline-flex; gap: 6px; align-items: baseline; font-size: calc(15px * var(--ts, 1)); font-weight: 700; padding: 4px 9px; border-radius: 99px; background: rgba(255,255,255,.06); }
 .aw small { font-weight: 700; color: var(--muted); }
 .aw.mine { background: rgba(251,191,36,.16); box-shadow: inset 0 0 0 1px rgba(251,191,36,.4); }
+
+/* Play Online */
+.online-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.online-choice { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.online-choice h3 { margin: 0; }
+.online-choice p { margin: 0; color: var(--muted); }
+.online-status { min-height: 1.4em; margin-top: 10px; color: var(--gold); }
+@media (max-width: 560px) { .online-choices { grid-template-columns: 1fr; } }
+.online-lobby { gap: 18px; overflow-y: auto; }
+.online-lobby .logo .l2 { letter-spacing: 8px; user-select: all; }
+.lobby-teams { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; justify-content: center; }
+.lobby-side { display: flex; flex-direction: column; gap: 8px; width: min(260px, 90vw); }
+.lobby-side h3 { margin: 0 0 2px; }
+.lobby-vs { font-family: var(--display); font-size: calc(28px * var(--ts, 1)); color: var(--muted); }
+.seat { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); border: 2px solid var(--el, rgba(255, 255, 255, 0.15)); color: inherit; font: inherit; }
+.seat.me { box-shadow: 0 0 0 3px rgba(255, 207, 74, 0.45); }
+.seat.empty { border-style: dashed; opacity: 0.75; cursor: pointer; }
+.seat.empty:hover { opacity: 1; background: rgba(255, 255, 255, 0.1); }
+.seat-icon { grid-row: span 2; font-size: calc(26px * var(--ts, 1)); }
+.seat-name { font-weight: 700; }
+.seat-hint { color: var(--muted); font-size: calc(15px * var(--ts, 1)); }
+.el-picks { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.net-wait { position: absolute; top: 90px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 20px; background: rgba(13, 10, 21, 0.8); color: var(--gold); font-weight: 700; pointer-events: none; }

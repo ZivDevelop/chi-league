@@ -43,6 +43,7 @@ import { captainOf, expectedRole, persuade, ROLE_LABEL, setCaptain, talkGiven } 
 import { bondMeter, dilemmaPanel, openTeamTalk } from './screens/squad';
 import { boardPanel, openUltimatum } from './screens/board';
 import { historyPanel } from './screens/history';
+import { openOnline } from './screens/online';
 import { BRANCHES, BRANCH_IDS, NODE, branchNodes, nodeState, unlockNode, type BranchId, type NodeId } from '@/league/tree';
 
 type Screen = 'hub' | 'roster' | 'tactics' | 'moves' | 'train' | 'tree' | 'scout' | 'league' | 'news' | 'club';
@@ -244,6 +245,12 @@ export class App {
       saved ? h('button.btn.primary.big', { onclick: () => { ui.good(); this.enterShell(); } }, `▶ Continue`) : null,
       saved ? h('div.save-info', null, `${playerTeam(saved).name} — ${info}`) : null,
       h(`button.btn${saved ? '' : '.primary'}.big`, { onclick: () => { ui.click(); this.newCareerModal(); } }, '✨ New Career'),
+      h('button.btn.big', {
+        onclick: () => {
+          ui.click();
+          openOnline({ engine: this.engine, root: this.root, music: () => this.settings.music, setInMatch: (on) => { this.inMatch = on; }, exit: () => this.title() });
+        },
+      }, '🌐 Play Online'),
       h('button.btn', { onclick: () => { ui.click(); this.settingsModal(); } }, '⚙️ Settings'),
       this.musicToggle(),
     );

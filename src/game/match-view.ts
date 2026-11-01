@@ -32,6 +32,9 @@ import { crest, portrait, ELEMENT_ICON } from '@/ui/portrait';
 import { ui } from '@/ui/ui-sfx';
 import { DuelRing } from '@/render/effects/duel-ring';
 import type { Engine, FrameOwner } from './engine';
+import type { NetFrame, Room } from '@/net/room';
+import type { InputCommand } from '@/input/command';
+import { worldHash } from '@/net/online-match';
 
 /** Whether the commentary feed shows four lines or two; kept between matches. */
 let feedOpen = false;
@@ -56,6 +59,12 @@ export interface MatchViewOptions {
   preview?: PreviewCard[];
   /** The first Play match of a career: show the controls card for the first seconds. */
   showControls?: boolean;
+  /**
+   * Online: the room carrying every human's commands. The sim then only steps
+   * on the host's agreed frames, and nothing local (pauses, timeouts, subs,
+   * the rival coach's dice) may touch the match.
+   */
+  net?: Room;
   onFinish(): void;
 }
 
@@ -130,6 +139,11 @@ export class MatchView implements FrameOwner {
   private povDownFor = 0;
   private humanSeat: number | undefined;
   private spectating = false;
+  /** Online: frames applied, commands sent, a team call riding on the next command, and when frames began running late. */
+  private netTick = 0;
+  private netSent = 0;
+  private netCall: TeamCall | undefined;
+  private netWaitSince = 0;
   private readonly onKey: (e: KeyboardEvent) => void;
   private readonly onLock: () => void;
   private readonly onNoInput: () => void;
@@ -180,7 +194,9 @@ export class MatchView implements FrameOwner {
     this.kit = matchKits(opts.teams[0].colors, opts.teams[1].colors);
     this.world = opts.match.world;
     this.speed = opts.mode === 'play' ? 1 : opts.speed;
-    this.humanSeat = opts.mode === 'play' ? opts.match.options.humanSeat : undefined;
+    this.humanSeat = opts.net ? (opts.net.seat >= 0 ? opts.net.seat : undefined) : opts.mode === 'play' ? opts.match.options.humanSeat : undefined;
+    // Dev only: lets a test compare two tabs of one online match.
+    if (import.meta.env.DEV && opts.net) (window as unknown as { chiNet: unknown }).chiNet = { tick: () => this.netTick, hash: () => worldHash(this.world), view: this };
     this.camMode = 'director';
     this.director = new Director(this.world, opts.mine);
 
@@ -520,11 +536,13 @@ export class MatchView implements FrameOwner {
     if (this.humanSeat === undefined) {
       this.els.speedBtn = h('button.btn.small', { onclick: () => this.cycleSpeed(), title: 'Speed (S)' }, `⏩ ${this.speed}x`);
       this.els.camBtn = h('button.btn.small', { onclick: () => this.cycleCam(), title: 'Camera (C)' }, `🎥 ${CAM_LABEL[this.camMode]}`);
-      c.append(this.els.speedBtn, this.els.camBtn);
+      if (!this.opts.net) c.append(this.els.speedBtn);
+      c.append(this.els.camBtn);
     }
     this.els.toBtn = h('button.btn.small', { onclick: () => this.openTimeout(), title: 'Timeout (T)' }, `⏱️ Timeout (${this.match.timeoutsLeft[this.opts.mine]})`);
     this.els.subBtn = h('button.btn.small', { onclick: () => this.openSub(), title: 'Substitute between rounds' }, '🔁 Sub');
     this.els.callBtn = h('button.btn.small.call-btn', { onclick: () => this.toggleWheel(), title: 'Team calls (G)' }, '📣 Calls');
+    if (this.opts.net) { c.append(this.els.callBtn); return; }
     c.append(this.els.callBtn, this.els.toBtn, this.els.subBtn);
     if (this.humanSeat === undefined) c.append(h('button.btn.small', { onclick: () => this.skip(), title: 'Skip to result' }, '⏭️ Skip'));
     c.append(h('button.btn.small', { onclick: () => this.openPause(), title: 'Pause (Esc)' }, '⏸'));
@@ -607,9 +625,9 @@ export class MatchView implements FrameOwner {
     if (this.callKey(e)) return;
     if (e.code === 'Escape' && this.humanSeat === undefined) { e.preventDefault(); this.openPause(); return; }
     if (this.humanSeat !== undefined && this.engine.input.pointerLocked) return;
-    if (e.code === 'KeyS' && this.humanSeat === undefined) this.cycleSpeed();
+    if (e.code === 'KeyS' && this.humanSeat === undefined && !this.opts.net) this.cycleSpeed();
     if (e.code === 'KeyC' && this.humanSeat === undefined) this.cycleCam();
-    if (e.code === 'KeyT') this.openTimeout();
+    if (e.code === 'KeyT' && !this.opts.net) this.openTimeout();
   }
 
   // ---------------------------------------------------------- preshow --
@@ -684,7 +702,8 @@ export class MatchView implements FrameOwner {
       announcer.say(['pre_zones'], 3);
       this.engine.stage.cheer(1);
       if (this.humanSeat !== undefined) this.showPlayGate(false);
-      else this.started = true;
+      // Online the clock never waits on one player's mouse: the match is on for everyone.
+      if (this.humanSeat === undefined || this.opts.net) this.started = true;
     };
     this.skipPreshow = finish;
     show(0);
@@ -731,7 +750,9 @@ export class MatchView implements FrameOwner {
   }
 
   private makeCall(order: TeamCall): void {
-    const line = this.match.call(this.opts.mine, order);
+    // Online a call is part of the command stream, so it lands on every machine on the same tick.
+    let line: string;
+    if (this.opts.net) { this.netCall = order; line = 'Call sent!'; } else line = this.match.call(this.opts.mine, order);
     ui.click();
     this.closeWheel();
     const flash = h('div.call-flash', null, `📣 ${line}`);
@@ -829,8 +850,9 @@ export class MatchView implements FrameOwner {
       h('div', { class: 'muted', style: 'margin:8px 0' }, 'Shift over the edge: SAVE (once a round) · Team calls: Z target · X group · B spread · G wheel'),
       h('div.row', { style: 'justify-content:center' },
         h('button.btn.primary', { onclick: (e: Event) => { e.stopPropagation(); this.engine.input.requestLock(); } }, '🎮 Click to fight'),
-        h('button.btn.small', { onclick: (e: Event) => { e.stopPropagation(); this.handToAi(); } }, 'Let the AI play'),
+        this.opts.net ? null : h('button.btn.small', { onclick: (e: Event) => { e.stopPropagation(); this.handToAi(); } }, 'Let the AI play'),
       ),
+      this.opts.net ? h('div', { class: 'muted', style: 'margin-top:8px' }, 'Online match: the game keeps going while you are here.') : null,
     );
     this.els.gate = gate;
     this.hud.append(gate);
@@ -844,12 +866,14 @@ export class MatchView implements FrameOwner {
       this.paused = false;
       this.engine.input.resetLock();
     } else if (!this.concluded && this.started) {
-      this.openPause();
+      if (this.opts.net) this.showPlayGate(false);
+      else this.openPause();
     }
   }
 
-  private handToAi(): void {
-    this.match.releaseHuman();
+  /** `synced`: online, the match already gave the seat to the AI on an agreed frame. Only the view changes here. */
+  private handToAi(synced = false): void {
+    if (!synced) this.match.releaseHuman();
     this.els.gate?.remove();
     this.humanSeat = undefined;
     this.started = true;
@@ -860,7 +884,7 @@ export class MatchView implements FrameOwner {
     this.buildRows();
     this.buildControls();
     if (document.pointerLockElement) document.exitPointerLock();
-    toast('The AI takes the controls. Sit back and coach.', 'info', '🤖');
+    if (!synced) toast('The AI takes the controls. Sit back and coach.', 'info', '🤖');
   }
 
   /** The player takes over `seat`, from the stands or from another bender. */
@@ -927,6 +951,7 @@ export class MatchView implements FrameOwner {
 
   private openPause(): void {
     if (this.closeModal || this.concluded) return;
+    if (this.opts.net) { if (this.humanSeat !== undefined) this.showPlayGate(false); return; }
     this.pauseSim();
     if (document.pointerLockElement) document.exitPointerLock();
     const body = h('div', null,
@@ -1065,11 +1090,59 @@ export class MatchView implements FrameOwner {
 
   // ------------------------------------------------------------ frame --
 
+  /** The local human's command for the next tick, or undefined when nobody local is playing. */
+  private sampleHuman(): InputCommand | undefined {
+    const human = this.humanSeat;
+    if (human === undefined) return undefined;
+    const w = this.world;
+    const me = w.fighters[human];
+    // Online the match runs on without the mouse: stand still, facing where you were.
+    if (this.opts.net && !this.engine.input.pointerLocked) return { ...emptyCommand(), aimYaw: me.yaw };
+    const foe = nearestEnemy(w, me);
+    if (foe) this.engine.input.trackOpponent(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z, TICK_DT);
+    const cmd = this.engine.input.sample();
+    this.rigYaw = cmd.aimYaw;
+    if (foe) cmd.aimYaw = this.rigYaw + aimConvergence(Math.hypot(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z));
+    return cmd;
+  }
+
+  /** Online: what the host agreed for this tick — dropped players, team calls, then everyone's commands. */
+  private applyFrame(f: NetFrame): void {
+    for (const seat of f.drops) {
+      this.match.dropToBot(seat);
+      if (seat === this.humanSeat) {
+        // We went quiet too long (tab hidden, connection hiccup): our bender is the AI's now, and we watch.
+        this.handToAi(true);
+        toast('You were away too long. The AI took over your bender. You can keep watching.', 'bad', '📡');
+      } else toast(`${short(this.match.benders[seat])} lost connection. The AI takes over.`, 'bad', '📡');
+    }
+    for (const c of f.calls) {
+      const team = this.world.fighters[c.seat].team ?? 0;
+      const line = this.match.call(team, c.order);
+      if (team === this.opts.mine) toast(`${short(this.match.benders[c.seat])}: ${line}`, 'info', '📣');
+    }
+    this.match.tickWith(f.inputs);
+    this.netTick += 1;
+    if (this.netTick % 120 === 0) this.opts.net?.hash(this.netTick, worldHash(this.world));
+  }
+
+  /** Online: a "waiting for players" chip once the host's frames have been late for a moment. */
+  private showWaiting(waiting: boolean): void {
+    const now = performance.now();
+    if (!waiting) { this.netWaitSince = 0; this.els.netWait?.remove(); delete this.els.netWait; return; }
+    if (!this.netWaitSince) this.netWaitSince = now;
+    if (now - this.netWaitSince > 600 && !this.els.netWait) {
+      this.els.netWait = h('div.net-wait', null, '📡 Waiting for players…');
+      this.hud.append(this.els.netWait);
+    }
+  }
+
   frame(dt: number, elapsed: number): void {
     if (this.disposed) return;
     const w = this.world;
     const engine = this.engine;
     const human = this.humanSeat;
+    const net = this.opts.net;
     // Undo last frame's platform lift so the camera rigs smooth from where they left it.
     engine.camera.camera.position.y -= this.camLift;
     this.camLift = 0;
@@ -1077,22 +1150,29 @@ export class MatchView implements FrameOwner {
     const spectating = human !== undefined && w.fighters[human].state === 'down';
     if (spectating !== this.spectating) { this.spectating = spectating; document.getElementById('hud')?.classList.toggle('spectating', spectating); if (spectating) this.banner('SPECTATING', 'bad', 'You are out. Back in next round.'); else this.leaveBroadcast(); }
     if (elapsed < this.holdUntil) this.accumulator = 0;
-    else if (!this.paused && this.started && !(human !== undefined && !spectating && !engine.input.pointerLocked && !this.match.done)) {
+    else if (!this.paused && this.started && !(human !== undefined && !spectating && !engine.input.pointerLocked && !this.match.done && !net)) {
       const scale = elapsed < this.slowUntil ? Math.min(this.slowScale, this.speed) : this.speed;
       this.accumulator += dt * scale;
+      // Online and behind the host (a background tab, a hitch): run the backlog off quickly.
+      const behind = net ? net.behind(this.netTick) : 0;
+      if (behind > 12) this.accumulator += TICK_DT * Math.min(behind - 6, 120);
       let steps = 0;
-      while (this.accumulator >= TICK_DT && steps < 6 * Math.max(1, this.speed)) {
-        w.fighters.forEach((f, i) => { this.previous[i].x = f.pos.x; this.previous[i].z = f.pos.z; });
-        let cmd;
-        if (human !== undefined) {
-          const me = w.fighters[human];
-          const foe = nearestEnemy(w, me);
-          if (foe) engine.input.trackOpponent(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z, TICK_DT);
-          cmd = engine.input.sample();
-          this.rigYaw = cmd.aimYaw;
-          if (foe) cmd.aimYaw = this.rigYaw + aimConvergence(Math.hypot(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z));
+      let waiting = false;
+      while (this.accumulator >= TICK_DT && steps < (behind > 12 ? 126 : 6 * Math.max(1, this.speed))) {
+        let frame: NetFrame | undefined;
+        if (net) {
+          // Send this tick's command (for `delay` ticks ahead) once, then step only on the agreed frame.
+          if (this.netSent === this.netTick) {
+            net.submit(this.netTick + (net.match?.delay ?? 0), this.sampleHuman() ?? emptyCommand(), this.netCall);
+            this.netCall = undefined;
+            this.netSent += 1;
+          }
+          frame = net.take(this.netTick);
+          if (!frame) { waiting = true; this.accumulator = Math.min(this.accumulator, TICK_DT * 6); break; }
         }
-        this.match.tick(cmd);
+        w.fighters.forEach((f, i) => { this.previous[i].x = f.pos.x; this.previous[i].z = f.pos.z; });
+        if (frame) this.applyFrame(frame);
+        else this.match.tick(this.sampleHuman());
         engine.vfx.consume(w, w.events, (id) => {
           // Effects are lifted with the platform as a whole; hand back deck height.
           const p = this.views[id].emissionPoint(w, w.fighters[id]);
@@ -1104,6 +1184,7 @@ export class MatchView implements FrameOwner {
         steps += 1;
         if (this.match.done || elapsed < this.holdUntil) break;
       }
+      if (net) this.showWaiting(waiting);
       this.lookAhead(elapsed);
     }
 
@@ -1603,7 +1684,8 @@ export class MatchView implements FrameOwner {
           if (e.winner === null) this.banner('Draw', '', 'Nobody takes the round');
           else this.banner(e.winner === mine ? 'Round won!' : 'Round lost', e.winner === mine ? 'good' : 'bad');
           // Two rounds each: hold the clock and let the coach pick who goes into the ring.
-          if (r(w).every((n) => n === LEAGUE_MATCH.roundsToWin - 1)) {
+          // Online the picks were settled when the match was built (each side's first human).
+          if (r(w).every((n) => n === LEAGUE_MATCH.roundsToWin - 1) && !this.opts.net) {
             this.pauseSim();
             setTimeout(() => this.openDuelPick(), 1400);
           }
@@ -1611,7 +1693,7 @@ export class MatchView implements FrameOwner {
           else this.els.toBtn.classList.remove('pulse');
           // The rival coach also burns timeouts when their team falls behind.
           const rival = 1 - mine;
-          if (e.winner === mine && this.match.timeoutsLeft[rival] > 0 && Math.random() < 0.55) {
+          if (e.winner === mine && this.match.timeoutsLeft[rival] > 0 && !this.opts.net && Math.random() < 0.55) {
             const talks: PepTalk[] = ['fire', 'calm', 'joke'];
             if (this.match.timeout(rival, this.opts.teams[rival].tactics, talks[Math.floor(Math.random() * 3)])) announcer.say(['timeout', this.teamVo(rival)], 2);
           }
@@ -1692,6 +1774,8 @@ export class MatchView implements FrameOwner {
   }
 
   // ---------------------------------------------------------- teardown --
+
+  get done(): boolean { return this.match.done; }
 
   private finish(): void {
     if (this.disposed) return;

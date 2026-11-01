@@ -12,6 +12,7 @@
     "check:league": "tsx tools/teams-check.ts && tsx tools/season-check.ts && tsx tools/contracts-check.ts && tsx tools/market-check.ts && tsx tools/squad-check.ts && tsx tools/board-check.ts && tsx tools/history-check.ts"
   },
   "dependencies": {
+    "peerjs": "^1.5.4",
     "three": "^0.180.0"
   },
   "devDependencies": {
