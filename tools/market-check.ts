@@ -12,7 +12,7 @@ import {
   recordPlayerMatch, ROSTER_MAX, seasonOver, startNewSeason, teamOvr,
 } from '../src/league/career';
 import { letGo, openRenewals, offerContract } from '../src/league/contracts';
-import { acceptBid, ensureMarket, freeAgents, haggleBid, openBids, rejectBid, signFreeAgent, WINDOW } from '../src/league/market';
+import { acceptBid, ensureMarket, freeAgents, haggleBid, openBids, rejectBid, signBlock, signFreeAgent, WINDOW } from '../src/league/market';
 import { simFixture } from '../src/league/play';
 
 let failures = 0;
@@ -43,7 +43,8 @@ const playSeason = (): void => {
   let guard = 0;
   while (!seasonOver(c) && guard++ < 200) {
     if (c.money > 200 && playerTeam(c).roster.length < ROSTER_MAX) {
-      const fa = freeAgents(c)[0];
+      // The best one the club can actually land: stars won't drop to a low league.
+      const fa = freeAgents(c).find((b) => !signBlock(c, b));
       if (fa && !signFreeAgent(c, fa.id)) faSigned += 1;
     }
     const f = nextFixture(c);
