@@ -27,7 +27,7 @@ export const buildOnlineMatch = (start: MatchStart): OnlineMatch => {
     b.quirks = [];
     b.traits = [];
     if (s.name) { b.name = s.name; b.nickname = s.name; }
-    const team = seat < 3 ? 0 : 1;
+    const team = s.team ?? (seat < 3 ? 0 : 1);
     lineups[team].push(b);
     teams[team].roster.push(b.id);
   });

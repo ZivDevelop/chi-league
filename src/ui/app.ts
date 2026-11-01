@@ -46,7 +46,7 @@ import { captainOf, expectedRole, persuade, ROLE_LABEL, setCaptain, talkGiven } 
 import { bondMeter, dilemmaPanel, openTeamTalk } from './screens/squad';
 import { boardPanel, openUltimatum } from './screens/board';
 import { historyPanel } from './screens/history';
-import { openOnline } from './screens/online';
+import { openOnline, type OnlineHost } from './screens/online';
 import { BRANCHES, BRANCH_IDS, NODE, branchNodes, nodeState, unlockNode, type BranchId, type NodeId } from '@/league/tree';
 
 type Screen = 'hub' | 'roster' | 'tactics' | 'moves' | 'train' | 'tree' | 'scout' | 'league' | 'news' | 'club';
@@ -151,6 +151,13 @@ export class App {
     engine.input.setSensitivity(this.settings.sensitivity);
     window.addEventListener('keydown', (e) => this.hotkey(e));
     this.title();
+    // An invite link (…?join=CODE) goes straight into that room.
+    const invite = new URLSearchParams(location.search).get('join');
+    if (invite) openOnline(this.onlineHost(), invite);
+  }
+
+  private onlineHost(): OnlineHost {
+    return { engine: this.engine, root: this.root, music: () => this.settings.music, setInMatch: (on) => { this.inMatch = on; }, exit: () => this.title() };
   }
 
   /** Title-screen music switch; the first click on it also unlocks audio. */
@@ -280,7 +287,7 @@ export class App {
       h('button.btn.big', {
         onclick: () => {
           ui.click();
-          openOnline({ engine: this.engine, root: this.root, music: () => this.settings.music, setInMatch: (on) => { this.inMatch = on; }, exit: () => this.title() });
+          openOnline(this.onlineHost());
         },
       }, '🌐 Play Online'),
       h('button.btn', { onclick: () => { ui.click(); this.settingsModal(); } }, '⚙️ Settings'),

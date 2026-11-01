@@ -147,6 +147,8 @@ export class MatchView implements FrameOwner {
   private netSent = 0;
   private netCall: TeamCall | undefined;
   private netWaitSince = 0;
+  /** Online: replaying a backlog of frames without effects, sounds or toasts. */
+  private catchingUp = false;
   private readonly onKey: (e: KeyboardEvent) => void;
   private readonly onLock: () => void;
   private readonly onNoInput: () => void;
@@ -750,7 +752,8 @@ export class MatchView implements FrameOwner {
     this.preshowTimer = window.setTimeout(tick, 400);
   }
 
-  private skipPreshow: (() => void) | null = null;
+  /** Cuts the pre-match show short (a key press, or a player rejoining a match already under way). */
+  skipPreshow: (() => void) | null = null;
 
   // ------------------------------------------------------------ calls --
 
@@ -1150,20 +1153,63 @@ export class MatchView implements FrameOwner {
   private applyFrame(f: NetFrame): void {
     for (const seat of f.drops) {
       this.match.dropToBot(seat);
+      // Replaying the match after a rejoin: our own old drop is history, and so are everyone else's.
+      if (this.catchingUp) continue;
       if (seat === this.humanSeat) {
         // We went quiet too long (tab hidden, connection hiccup): our bender is the AI's now, and we watch.
         this.handToAi(true);
         toast('You were away too long. The AI took over your bender. You can keep watching.', 'bad', '📡');
       } else toast(`${short(this.match.benders[seat])} lost connection. The AI takes over.`, 'bad', '📡');
     }
+    for (const seat of f.back ?? []) {
+      this.match.restoreHuman(seat);
+      if (seat === this.opts.net?.seat) { if (this.humanSeat === undefined) this.resumeSeat(seat); }
+      else if (!this.catchingUp) toast(`${short(this.match.benders[seat])} is back!`, 'good', '📡');
+    }
     for (const c of f.calls) {
       const team = this.world.fighters[c.seat].team ?? 0;
       const line = this.match.call(team, c.order);
-      if (team === this.opts.mine) toast(`${short(this.match.benders[c.seat])}: ${line}`, 'info', '📣');
+      if (team === this.opts.mine && !this.catchingUp) toast(`${short(this.match.benders[c.seat])}: ${line}`, 'info', '📣');
     }
     this.match.tickWith(f.inputs);
     this.netTick += 1;
     if (this.netTick % 120 === 0) this.opts.net?.hash(this.netTick, worldHash(this.world));
+  }
+
+  /** Online: the AI had our bender (we were away); the host has handed it back. */
+  private resumeSeat(seat: number): void {
+    this.humanSeat = seat;
+    this.aimOnRespawn = true;
+    this.buildPlayerHud(this.hud);
+    this.leaveBroadcast();
+    this.engine.camera.reset();
+    this.setFov(62);
+    this.buildRows();
+    this.buildControls();
+    if (!this.engine.input.pointerLocked) this.showPlayGate(false);
+    toast('You are back in control of your bender!', 'good', '📡');
+  }
+
+  /**
+   * Online and far behind (just rejoined, or back from a background tab): run
+   * the backlog off silently, a slice per frame so the page stays responsive.
+   */
+  private catchUp(net: Room): void {
+    const w = this.world;
+    const until = performance.now() + 30;
+    this.catchingUp = true;
+    while (net.behind(this.netTick) > 6 && performance.now() < until && !this.match.done) {
+      const f = net.take(this.netTick);
+      if (!f) break;
+      this.applyFrame(f);
+    }
+    this.catchingUp = false;
+    w.fighters.forEach((f, i) => { this.previous[i] = { x: f.pos.x, z: f.pos.z }; this.views[i].snapTo(f.pos.x, f.pos.z); });
+    const left = net.behind(this.netTick);
+    if (left > 60) {
+      if (!this.els.netCatch) { this.els.netCatch = h('div.net-wait'); this.hud.append(this.els.netCatch); }
+      this.els.netCatch.textContent = `📡 Catching up… ${left} frames to go`;
+    } else { this.els.netCatch?.remove(); delete this.els.netCatch; }
   }
 
   /** Online: a "waiting for players" chip once the host's frames have been late for a moment. */
@@ -1192,23 +1238,26 @@ export class MatchView implements FrameOwner {
     if (elapsed < this.holdUntil) this.accumulator = 0;
     else if (!this.paused && this.started && !(human !== undefined && !spectating && !engine.input.pointerLocked && !this.match.done && !net)) {
       const scale = elapsed < this.slowUntil ? Math.min(this.slowScale, this.speed) : this.speed;
-      this.accumulator += dt * scale;
-      // Online and behind the host (a background tab, a hitch): run the backlog off quickly.
+      // Online and far behind the host (a rejoin, a background tab): run the backlog off silently.
+      if (net && net.behind(this.netTick) > 60) this.catchUp(net);
       const behind = net ? net.behind(this.netTick) : 0;
-      if (behind > 12) this.accumulator += TICK_DT * Math.min(behind - 6, 120);
+      // A guest plays the host's frames as they stream in: a touch faster while a few pile up,
+      // a touch slower as the buffer runs dry, so jitter never shows up as a lurch.
+      const pace = net && !net.isHost ? Math.min(1.5, Math.max(0.92, 1 + (behind - 3) * 0.05)) : 1;
+      this.accumulator += dt * scale * pace;
       let steps = 0;
       let waiting = false;
-      while (this.accumulator >= TICK_DT && steps < (behind > 12 ? 126 : 6 * Math.max(1, this.speed))) {
+      while (this.accumulator >= TICK_DT && steps < 6 * Math.max(1, this.speed)) {
         let frame: NetFrame | undefined;
         if (net) {
-          // Send this tick's command (for `delay` ticks ahead) once, then step only on the agreed frame.
-          if (this.netSent === this.netTick) {
-            net.submit(this.netTick + (net.match?.delay ?? 0), this.sampleHuman() ?? emptyCommand(), this.netCall);
+          // Send this tick's command once (the room schedules it ahead), then step only on the agreed frame.
+          if (this.netSent <= this.netTick) {
+            net.submit(this.netTick, this.sampleHuman() ?? emptyCommand(), this.netCall);
             this.netCall = undefined;
-            this.netSent += 1;
+            this.netSent = this.netTick + 1;
           }
           frame = net.take(this.netTick);
-          if (!frame) { waiting = true; this.accumulator = Math.min(this.accumulator, TICK_DT * 6); break; }
+          if (!frame) { waiting = true; this.accumulator = Math.min(this.accumulator, net.isHost ? TICK_DT * 6 : TICK_DT); break; }
         }
         w.fighters.forEach((f, i) => { this.previous[i].x = f.pos.x; this.previous[i].z = f.pos.z; });
         if (frame) this.applyFrame(frame);

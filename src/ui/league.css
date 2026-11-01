@@ -1336,6 +1336,10 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 .seat-name { font-weight: 700; }
 .seat-hint { color: var(--muted); font-size: calc(15px * var(--ts, 1)); }
 .el-picks { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.invite-row { display: flex; gap: 8px; width: min(560px, 92vw); }
+.invite-url { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(0, 0, 0, 0.3); color: inherit; font: inherit; font-size: calc(14px * var(--ts, 1)); }
+.ai-row { display: flex; justify-content: center; }
+@media (max-width: 560px) { .invite-row { flex-direction: column; } }
 .net-wait { position: absolute; top: 90px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 20px; background: rgba(13, 10, 21, 0.8); color: var(--gold); font-weight: 700; pointer-events: none; }
 
 /* ---- Simplified screens: one slim strip above the content ---- */

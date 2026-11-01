@@ -272,6 +272,14 @@ export class LeagueMatch {
     this.say(this.world.tick, `${this.nameOf(seat)} lost connection. The AI takes over!`, 'bad', this.teamOfFighter(seat));
   }
 
+  /** Online: a dropped player is back, so their bender stops being the AI's. */
+  restoreHuman(seat: number): void {
+    if (!this.bots[seat]) return;
+    this.bots[seat] = null;
+    this.rebuildSeat(seat);
+    this.say(this.world.tick, `${this.nameOf(seat)} is back!`, 'info', this.teamOfFighter(seat));
+  }
+
   /** Runs flat out to the end. Returns ticks simulated. */
   simulate(maxTicks = ticks(60 * 12)): number {
     let n = 0;
