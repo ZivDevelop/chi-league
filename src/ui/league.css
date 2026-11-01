@@ -1396,3 +1396,24 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 .flair-badge.shaky { background: rgba(150, 150, 170, .2); color: #c9c3d9; }
 .flair-badge.star { background: rgba(255, 212, 59, .18); color: #ffe066; }
 .flair-badge.legend { background: linear-gradient(90deg, rgba(255, 212, 59, .35), rgba(255, 146, 43, .35)); color: #fff3bf; }
+
+/* ---- Kick-off: 3, 2, 1, FIGHT, then a small chip until the mouse is captured ---- */
+.countdown {
+  position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%) scale(1.6); opacity: 0;
+  font-family: var(--display); font-size: calc(120px * var(--ts, 1)); color: #fff; pointer-events: none;
+  text-shadow: 0 0 24px rgba(0, 0, 0, 0.8), 0 4px 0 rgba(0, 0, 0, 0.5);
+}
+.countdown.show { animation: countdown-pop 0.8s ease-out forwards; }
+.countdown.go { color: var(--gold); }
+@keyframes countdown-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(1.6); }
+  20% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  80% { opacity: 1; transform: translate(-50%, -50%) scale(0.95); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.8); }
+}
+.aim-chip {
+  position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px);
+  padding: 8px 16px; border-radius: 14px; background: rgba(13, 10, 21, 0.85); color: var(--gold);
+  font-weight: 700; text-align: center; pointer-events: none;
+}
+.aim-controls { margin-top: 8px; color: var(--text, #fff); font-weight: 400; }

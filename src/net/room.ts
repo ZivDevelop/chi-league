@@ -21,12 +21,12 @@ import type { TeamCall } from '@/league/match';
 
 export const SEATS = 6;
 const PREFIX = 'chileague-';
-/** The host's own input delay: ~100 ms at 60 ticks/s. */
+/** Empty frames at kick-off, and the floor for how far a guest predicts ahead. */
 const DELAY = 6;
 /** A guest starts a little further ahead; the host's feedback tunes it from there. */
 const GUEST_LEAD = DELAY + 4;
-/** Lead ceiling, ~0.7 s: past this the link is too poor to play on anyway. */
-const MAX_LEAD = 40;
+/** Lead ceiling, ~0.5 s: past this the link is too poor to play on anyway. */
+const MAX_LEAD = 30;
 /** A seat silent this long mid-match is handed to the AI. */
 const DROP_AFTER_MS = 8000;
 /** Host: how long a tick waits on a late player before going ahead with them standing still. */
@@ -59,6 +59,9 @@ type Msg =
   | { type: 'slack'; m: number }
   | { type: 'hash'; t: number; h: number }
   | { type: 'desync'; t: number }
+  | { type: 'skip' }
+  | { type: 'skipVotes'; votes: number; need: number }
+  | { type: 'skipGo' }
   | { type: 'lobbyBack' }
   | { type: 'refuse'; reason: string };
 
@@ -88,6 +91,10 @@ export class Room {
   /** The room is gone (host left, refused, network failure). */
   onClose: (reason: string) => void = () => undefined;
   onDesync: (tick: number) => void = () => undefined;
+  /** Votes to skip the pre-match show so far, and how many it takes. */
+  onSkipVote: (votes: number, need: number) => void = () => undefined;
+  /** The pre-match show is over for everyone: the vote passed, or the host's show ran out. */
+  onSkipGo: () => void = () => undefined;
 
   state: LobbyState;
   readonly token = myToken();
@@ -126,6 +133,9 @@ export class Room {
   /** Last tick a command was sent for, so a growing lead fills the gap and a shrinking one never repeats. */
   private lastSent = -1;
   private heldCall: TeamCall | undefined;
+  /** Host: seats that voted to skip the pre-match show. */
+  private readonly skipVotes = new Set<number>();
+  private introDone = false;
 
   private constructor(private readonly peer: Peer, readonly isHost: boolean, code: string, private hostConn: DataConnection | null) {
     this.state = { code, hostId: isHost ? peer.id : PREFIX + code, players: [] };
@@ -305,6 +315,7 @@ export class Room {
         return;
       }
       case 'hash': this.checkHash(m.t, m.h); return;
+      case 'skip': { const seat = this.seatOf(c.peer); if (seat !== null) this.tallySkip(seat); return; }
       default:
     }
   }
@@ -359,6 +370,8 @@ export class Room {
         else if (m.m > 6) this.lead = Math.max(DELAY, this.lead - 1);
         return;
       case 'desync': this.onDesync(m.t); return;
+      case 'skipVotes': this.onSkipVote(m.votes, m.need); return;
+      case 'skipGo': this.onSkipGo(); return;
       case 'lobbyBack': this.endMatch(); this.onLobby(this.state); this.onLobbyBack(); return;
       default:
     }
@@ -403,6 +416,8 @@ export class Room {
     this.lead = this.isHost ? start.delay : GUEST_LEAD;
     this.lastSent = -1;
     this.heldCall = undefined;
+    this.skipVotes.clear();
+    this.introDone = false;
     this.live = new Set(start.seats.flatMap((s, i) => (s.peer ? [i] : [])));
     const now = performance.now();
     for (const s of this.live) this.heard.set(s, now);
@@ -428,25 +443,56 @@ export class Room {
   }
 
   /**
-   * Queue the local player's command (and any team call) while the local sim
-   * stands at tick `now`. It is scheduled `lead` ticks ahead.
+   * Send the local player's command (and any team call) for tick `t`: the tick
+   * the local sim is predicting right now. Guests predict `ahead` of the host's
+   * frames, so the command lands before the host settles that tick.
    */
-  submit(now: number, cmd: InputCommand, call?: TeamCall): void {
+  submit(t: number, cmd: InputCommand, call?: TeamCall): void {
     const seat = this.seat;
     if (seat < 0) return;
     if (call) this.heldCall = call;
-    const t = now + this.lead;
-    // The lead just shrank: that tick is already covered.
     if (t <= this.lastSent) return;
     const c = wire(cmd);
-    // The lead just grew: repeat this command over the gap so no tick goes missing.
-    for (let k = this.lastSent < 0 ? t : this.lastSent + 1; k <= t; k++) {
+    // After a stall, repeat this command over a short gap so no tick goes missing.
+    for (let k = this.lastSent < 0 ? t : Math.max(this.lastSent + 1, t - 30); k <= t; k++) {
       const withCall = k === t ? this.heldCall : undefined;
       if (this.isHost) this.receive(seat, k, c, withCall);
       else this.hostConn?.send({ type: 'in', t: k, cmd: c, call: withCall } satisfies Msg);
     }
     this.heldCall = undefined;
     this.lastSent = t;
+  }
+
+  /** Guest: how many ticks past the newest agreed frame to predict, tuned by the host's feedback. */
+  get ahead(): number { return this.isHost ? 0 : this.lead; }
+  /** The newest agreed frame heard of. */
+  get newest(): number { return this.latest; }
+
+  /** Host: a guest's command for tick `t` that already came in; a better guess than repeating its last one. */
+  peek(t: number, seat: number): InputCommand | undefined { return this.pending.get(t)?.get(seat)?.cmd; }
+
+  /** Vote to skip the pre-match show. It ends for everyone once most players agree. */
+  voteSkip(): void {
+    if (this.isHost) { if (this.seat >= 0) this.tallySkip(this.seat); } else this.hostConn?.send({ type: 'skip' } satisfies Msg);
+  }
+
+  private tallySkip(seat: number): void {
+    if (!this.start || this.introDone) return;
+    this.skipVotes.add(seat);
+    const voters = [...this.live];
+    const votes = voters.filter((s) => this.skipVotes.has(s)).length;
+    const need = Math.floor(voters.length / 2) + 1;
+    this.broadcast({ type: 'skipVotes', votes, need });
+    this.onSkipVote(votes, need);
+    if (votes >= need) this.introOver();
+  }
+
+  /** Host: the pre-match show is over (vote passed, or the host's own show finished): end it everywhere. */
+  introOver(): void {
+    if (!this.isHost || !this.start || this.introDone) return;
+    this.introDone = true;
+    this.broadcast({ type: 'skipGo' });
+    this.onSkipGo();
   }
 
   /** How many agreed frames are already waiting past tick `t`: a client that fell behind runs them off quickly. */

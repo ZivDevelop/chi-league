@@ -2,15 +2,20 @@
  * Online lockstep sanity: two machines building the same MatchStart and fed the
  * same commands (through a JSON round trip, like the wire) must stay identical,
  * through a drop to AI and a rejoin, in both the AI-filled 3v3 and a no-AI 1v2.
+ * A third copy predicts ahead on wrong inputs and rolls back, like a client
+ * running ahead of the host: it must land on exactly the same match.
  */
 import { buildOnlineMatch, worldHash } from '../src/net/online-match';
 import type { MatchStart } from '../src/net/room';
 import { emptyCommand } from '../src/input/command';
 import { createRng, random } from '../src/sim/rng';
+import { capture, restore } from '../src/net/snapshot';
 
 const run = (label: string, start: MatchStart, dropSeat: number): void => {
   const a = buildOnlineMatch(start).match;
   const b = buildOnlineMatch(start).match;
+  const c = buildOnlineMatch(start).match;
+  const noise = createRng(3);
   const n = start.seats.length;
   if (a.world.fighters.length !== n) { console.error(`${label}: ${a.world.fighters.length} fighters for ${n} seats`); process.exit(1); }
   const humans = start.seats.flatMap((s, i) => (s.peer ? [i] : []));
@@ -25,11 +30,20 @@ const run = (label: string, start: MatchStart, dropSeat: number): void => {
       return c;
     });
     const wire = JSON.parse(JSON.stringify(inputs));
-    if (t === 900) { a.dropToBot(dropSeat); b.dropToBot(dropSeat); }
-    if (t === 1800) { a.restoreHuman(dropSeat); b.restoreHuman(dropSeat); }
+    if (t % 7 === 0) {
+      // Run ahead on made-up inputs, then rewind: none of it may leak into the agreed match.
+      const snap = capture(c);
+      const ahead = 1 + Math.floor(random(noise) * 12);
+      for (let k = 0; k < ahead && !c.done; k++) c.tickWith(inputs.map((x) => (x ? { ...x, moveX: random(noise) * 2 - 1, buttons: Math.floor(random(noise) * 16) } : null)));
+      restore(c, snap);
+    }
+    if (t === 900) { a.dropToBot(dropSeat); b.dropToBot(dropSeat); c.dropToBot(dropSeat); }
+    if (t === 1800) { a.restoreHuman(dropSeat); b.restoreHuman(dropSeat); c.restoreHuman(dropSeat); }
     a.tickWith(inputs);
     b.tickWith(wire);
+    c.tickWith(inputs);
     if (worldHash(a.world) !== worldHash(b.world)) { console.error(`${label}: DESYNC at tick ${t}`); process.exit(1); }
+    if (worldHash(a.world) !== worldHash(c.world) || a.feed.length !== c.feed.length) { console.error(`${label}: ROLLBACK DESYNC at tick ${t}`); process.exit(1); }
   }
   console.log(`${label} ok: ${t} ticks in sync, done=${a.done}, winner=${a.winner}, hash=${worldHash(a.world)}`);
 };

@@ -235,7 +235,7 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
         back();
       },
     });
-    if (rejoined) { view.skipPreshow?.(); toast('Back in the match! Catching up…', 'good', '📡'); }
+    if (rejoined) { view.jumpIn = true; view.skipPreshow?.(); toast('Back in the match! Catching up…', 'good', '📡'); }
   };
   room.onLobbyBack = () => {
     // The usual case: our view is finishing its own full-time. Otherwise the host cut the match short.

@@ -36,6 +36,10 @@ import type { Engine, FrameOwner } from './engine';
 import type { NetFrame, Room } from '@/net/room';
 import type { InputCommand } from '@/input/command';
 import { worldHash } from '@/net/online-match';
+import { capture, restore, type MatchSnapshot } from '@/net/snapshot';
+
+/** Online: how far the screen may run ahead of the agreed frames before it waits. */
+const MAX_PRED = 50;
 
 /** Whether the commentary feed shows four lines or two; kept between matches. */
 let feedOpen = false;
@@ -142,16 +146,26 @@ export class MatchView implements FrameOwner {
   private povDownFor = 0;
   private humanSeat: number | undefined;
   private spectating = false;
-  /** Online: frames applied, commands sent, a team call riding on the next command, and when frames began running late. */
+  /** Online: agreed frames applied, a team call riding on the next command, and when prediction began running dry. */
   private netTick = 0;
-  private netSent = 0;
   private netCall: TeamCall | undefined;
+  /**
+   * Online rollback: the screen runs ahead of the agreed frames on our own
+   * input at once (and a guess at everyone else's), from a snapshot of the
+   * agreed state. When the real frames land we rewind to it and replay.
+   */
+  private predTick = 0;
+  private netSnap: MatchSnapshot | null = null;
+  private readonly ownInputs = new Map<number, InputCommand>();
+  private lastInputs: (InputCommand | null)[] = [];
+  private confirmedDone = false;
   private netWaitSince = 0;
   /** Online: replaying a backlog of frames without effects, sounds or toasts. */
   private catchingUp = false;
   private readonly onKey: (e: KeyboardEvent) => void;
   private readonly onLock: () => void;
   private readonly onNoInput: () => void;
+  private readonly onPress: (e: PointerEvent) => void;
   private closeModal: (() => void) | null = null;
   private readonly director: Director;
   private shotLabel = '';
@@ -205,7 +219,7 @@ export class MatchView implements FrameOwner {
     this.speed = opts.mode === 'play' ? 1 : opts.speed;
     this.humanSeat = opts.net ? (opts.net.seat >= 0 ? opts.net.seat : undefined) : opts.mode === 'play' ? opts.match.options.humanSeat : undefined;
     // Dev only: lets a test compare two tabs of one online match.
-    if (import.meta.env.DEV && opts.net) (window as unknown as { chiNet: unknown }).chiNet = { tick: () => this.netTick, hash: () => worldHash(this.world), view: this };
+    if (import.meta.env.DEV && opts.net) (window as unknown as { chiNet: unknown }).chiNet = { tick: () => this.netTick, pred: () => this.predTick, hash: () => worldHash(this.world), view: this };
     this.camMode = 'director';
     this.director = new Director(this.world, opts.mine);
 
@@ -227,7 +241,14 @@ export class MatchView implements FrameOwner {
     this.onKey = (e) => this.key(e);
     this.onLock = () => this.lockChanged();
     this.onNoInput = () => { if (this.humanSeat !== undefined) this.showPlayGate(true); };
+    this.onPress = (e) => this.press(e);
     window.addEventListener('keydown', this.onKey);
+    window.addEventListener('pointerdown', this.onPress);
+    if (opts.net) {
+      // The pre-match show ends for everyone at once: when most players vote to skip, or the host's show runs out.
+      opts.net.onSkipVote = (votes, need) => this.skipVotes(votes, need);
+      opts.net.onSkipGo = () => this.skipPreshow?.();
+    }
     document.addEventListener('pointerlockchange', this.onLock);
     window.addEventListener('gameinputunavailable', this.onNoInput);
 
@@ -663,7 +684,7 @@ export class MatchView implements FrameOwner {
 
   private key(e: KeyboardEvent): void {
     if (this.closeModal) return;
-    if (this.preshowEl && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) { e.preventDefault(); this.skipPreshow?.(); return; }
+    if (this.preshowEl && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) { e.preventDefault(); this.askSkip(); return; }
     if (this.callKey(e)) return;
     if (e.code === 'Escape' && this.humanSeat === undefined) { e.preventDefault(); this.openPause(); return; }
     if (this.humanSeat !== undefined && this.engine.input.pointerLocked) return;
@@ -689,7 +710,8 @@ export class MatchView implements FrameOwner {
     const el = h('div.preshow');
     const card = h('div.ps-card');
     const dots = h('div.ps-dots', null, ...cards.map(() => h('i')));
-    const skip = h('button.btn.small.ps-skip', { onclick: () => finish() }, 'Skip ▶');
+    const skip = h('button.btn.small.ps-skip', { onclick: () => this.askSkip() }, this.opts.net ? 'Vote skip ▶' : 'Skip ▶');
+    this.els.psSkip = skip;
     el.append(card, h('div.ps-foot', null, dots, skip));
     this.hud.append(el);
     this.preshowEl = el;
@@ -729,7 +751,10 @@ export class MatchView implements FrameOwner {
       const held = performance.now() - shownAt;
       const minHold = cards[index].pairs ? 5200 : 3400;
       if ((held > minHold && announcer.idleFor() > 0.25) || held > 11000) {
-        if (index + 1 < cards.length) show(index + 1); else return finish();
+        if (index + 1 < cards.length) show(index + 1);
+        // Online the host's show is the one that counts; a guest whose show ran out first waits on it.
+        else if (!this.opts.net) return finish();
+        else { if (this.opts.net.isHost) this.opts.net.introOver(); return; }
       }
       this.preshowTimer = window.setTimeout(tick, 120);
     };
@@ -743,13 +768,65 @@ export class MatchView implements FrameOwner {
       announcer.stop();
       announcer.say(['pre_zones'], 3);
       this.engine.stage.cheer(1);
-      if (this.humanSeat !== undefined) this.showPlayGate(false);
-      // Online the clock never waits on one player's mouse: the match is on for everyone.
-      if (this.humanSeat === undefined || this.opts.net) this.started = true;
+      this.countdown();
     };
     this.skipPreshow = finish;
     show(0);
     this.preshowTimer = window.setTimeout(tick, 400);
+  }
+
+  /** Skip pressed: offline the show just ends; online it is a vote. */
+  private askSkip(): void {
+    const net = this.opts.net;
+    if (!net) { this.skipPreshow?.(); return; }
+    if (this.voted) return;
+    this.voted = true;
+    ui.click();
+    net.voteSkip();
+  }
+
+  private voted = false;
+  /** Online: rejoining a match already under way, so no countdown. */
+  jumpIn = false;
+
+  private skipVotes(votes: number, need: number): void {
+    const b = this.els.psSkip;
+    if (b && this.preshowEl) b.textContent = `${this.voted ? '✓ Voted' : 'Vote skip ▶'} ${votes}/${need}`;
+  }
+
+  /** 3, 2, 1, FIGHT, then the clock starts by itself. A rejoin skips straight to play. */
+  private countdown(): void {
+    if (this.started || this.disposed) return;
+    if (this.jumpIn) { this.go(); return; }
+    const el = h('div.countdown');
+    this.hud.append(el);
+    const steps = ['3', '2', '1', 'FIGHT!'];
+    steps.forEach((txt, i) => setTimeout(() => {
+      if (this.disposed) return;
+      el.textContent = txt;
+      el.className = `countdown${i === steps.length - 1 ? ' go' : ''}`;
+      void el.offsetWidth;
+      el.classList.add('show');
+      if (i < steps.length - 1) ui.click(); else { ui.good(); this.engine.stage.cheer(1.2); this.go(); }
+    }, i * 800));
+    setTimeout(() => el.remove(), steps.length * 800 + 300);
+  }
+
+  /** The match is on. Mouse capture comes along if the browser allows it now, or on the next click. */
+  private go(): void {
+    this.started = true;
+    this.paused = false;
+    if (this.humanSeat === undefined) return;
+    const nav = navigator as Navigator & { userActivation?: { isActive: boolean } };
+    if (!this.engine.input.pointerLocked && nav.userActivation?.isActive) this.engine.input.requestLock();
+    if (!this.engine.input.pointerLocked) this.showPlayGate(false);
+  }
+
+  /** Any click on the field (not on a button or a dialog) takes the mouse for aiming. */
+  private press(e: PointerEvent): void {
+    if (this.humanSeat === undefined || this.engine.input.pointerLocked || this.closeModal || this.preshowEl || !this.started || this.concluded) return;
+    if ((e.target as HTMLElement | null)?.closest('button, a, input, select, textarea, .modal, details')) return;
+    this.engine.input.requestLock();
   }
 
   /** Cuts the pre-match show short (a key press, or a player rejoining a match already under way). */
@@ -884,19 +961,13 @@ export class MatchView implements FrameOwner {
     ui.click();
   }
 
+  /** Not aiming yet (no mouse capture): a small chip, the match goes on regardless. */
   private showPlayGate(failed: boolean): void {
     this.els.gate?.remove();
-    const b = this.match.benders[this.humanSeat!];
-    const gate = h('div.hint', null,
-      h('div', { style: 'font-family:var(--display);font-size:calc(22px * var(--ts, 1));margin-bottom:4px' }, failed ? 'Mouse capture blocked' : `You are ${short(b)}!`),
-      this.opts.showControls ? controlsCard() : h('details.pause-controls', null, h('summary', null, '🎮 Controls'), controlsCard()),
-      h('div', { class: 'muted', style: 'margin:8px 0' }, 'Shift over the edge: SAVE (once a round) · Team calls: Z target · X group · B spread · G wheel'),
-      h('div.row', { style: 'justify-content:center' },
-        h('button.btn.primary', { onclick: (e: Event) => { e.stopPropagation(); this.engine.input.requestLock(); } }, '🎮 Click to fight'),
-        this.opts.net ? null : h('button.btn.small', { onclick: (e: Event) => { e.stopPropagation(); this.handToAi(); } }, 'Let the AI play'),
-      ),
-      this.opts.net ? h('div', { class: 'muted', style: 'margin-top:8px' }, 'Online match: the game keeps going while you are here.') : null,
-    );
+    const gate = h('div.aim-chip', null,
+      h('div', null, failed ? '🖱️ Mouse capture blocked: click the field to try again' : '🖱️ Click anywhere to aim · Esc to pause'),
+      // First match: the controls stay up until the mouse is taken.
+      this.opts.showControls ? h('div.aim-controls', null, controlsCard()) : null);
     this.els.gate = gate;
     this.hud.append(gate);
   }
@@ -905,8 +976,7 @@ export class MatchView implements FrameOwner {
     if (this.humanSeat === undefined || this.disposed) return;
     if (this.engine.input.pointerLocked) {
       this.els.gate?.remove();
-      this.started = true;
-      this.paused = false;
+      delete this.els.gate;
       this.engine.input.resetLock();
     } else if (!this.concluded && this.started) {
       if (this.opts.net) this.showPlayGate(false);
@@ -1015,9 +1085,7 @@ export class MatchView implements FrameOwner {
   private resume(): void {
     this.closeModal?.();
     this.closeModal = null;
-    if (this.humanSeat !== undefined) {
-      if (!this.engine.input.pointerLocked) { this.paused = true; this.showPlayGate(false); return; }
-    }
+    if (this.humanSeat !== undefined && !this.engine.input.pointerLocked) { this.engine.input.requestLock(); this.showPlayGate(false); }
     this.paused = false;
   }
 
@@ -1139,8 +1207,8 @@ export class MatchView implements FrameOwner {
     if (human === undefined) return undefined;
     const w = this.world;
     const me = w.fighters[human];
-    // Online the match runs on without the mouse: stand still, facing where you were.
-    if (this.opts.net && !this.engine.input.pointerLocked) return { ...emptyCommand(), aimYaw: me.yaw };
+    // The match runs on without the mouse: stand still, facing where you were.
+    if (!this.engine.input.pointerLocked) return { ...emptyCommand(), aimYaw: me.yaw };
     const foe = nearestEnemy(w, me);
     if (foe) this.engine.input.trackOpponent(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z, TICK_DT);
     const cmd = this.engine.input.sample();
@@ -1171,8 +1239,10 @@ export class MatchView implements FrameOwner {
       const line = this.match.call(team, c.order);
       if (team === this.opts.mine && !this.catchingUp) toast(`${short(this.match.benders[c.seat])}: ${line}`, 'info', '📣');
     }
+    this.lastInputs = f.inputs;
     this.match.tickWith(f.inputs);
     this.netTick += 1;
+    if (this.match.done) this.confirmedDone = true;
     if (this.netTick % 120 === 0) this.opts.net?.hash(this.netTick, worldHash(this.world));
   }
 
@@ -1212,6 +1282,55 @@ export class MatchView implements FrameOwner {
     } else { this.els.netCatch?.remove(); delete this.els.netCatch; }
   }
 
+  /** Online: the inputs to predict tick `t` with: our own as sent, everyone else's as last heard. */
+  private guess(t: number): (InputCommand | null)[] {
+    const net = this.opts.net!;
+    const me = net.seat;
+    return this.match.bots.map((bot, i) => (bot ? null : i === me ? this.ownInputs.get(t) ?? emptyCommand() : net.peek(t, i) ?? this.lastInputs[i] ?? null));
+  }
+
+  /** Online: drop the prediction and stand on the agreed state again. */
+  private unpredict(): void {
+    if (this.predTick > this.netTick && this.netSnap) restore(this.match, this.netSnap);
+    this.predTick = this.netTick;
+    this.netSnap = null;
+    this.ownInputs.clear();
+  }
+
+  /**
+   * Online: fold in the agreed frames that have arrived. The ticks we had
+   * predicted are rewound and replayed with the real inputs, then the rest of
+   * the prediction is rebuilt on top. All silent: the screen showed them already.
+   */
+  private confirm(net: Room): void {
+    if (this.predTick <= this.netTick) return;
+    let f = net.take(this.netTick);
+    if (!f) return;
+    restore(this.match, this.netSnap!);
+    while (f) {
+      this.applyFrame(f);
+      this.ownInputs.delete(this.netTick - 1);
+      if (this.netTick >= this.predTick || this.match.done) break;
+      f = net.take(this.netTick);
+    }
+    if (this.netTick >= this.predTick || this.match.done) { this.predTick = this.netTick; this.netSnap = null; this.ownInputs.clear(); return; }
+    this.netSnap = capture(this.match);
+    for (let t = this.netTick; t < this.predTick && !this.match.done; t++) this.match.tickWith(this.guess(t));
+  }
+
+  /** Online: one tick forward on the screen, agreed if the frame is already here, predicted if not. */
+  private netStep(net: Room): void {
+    const cmd = this.sampleHuman() ?? emptyCommand();
+    net.submit(this.predTick, cmd, this.netCall);
+    this.netCall = undefined;
+    const f = this.predTick === this.netTick ? net.take(this.netTick) : undefined;
+    if (f) { this.applyFrame(f); this.predTick = this.netTick; return; }
+    if (this.predTick === this.netTick) this.netSnap = capture(this.match);
+    this.ownInputs.set(this.predTick, cmd);
+    this.match.tickWith(this.guess(this.predTick));
+    this.predTick += 1;
+  }
+
   /** Online: a "waiting for players" chip once the host's frames have been late for a moment. */
   private showWaiting(waiting: boolean): void {
     const now = performance.now();
@@ -1236,31 +1355,22 @@ export class MatchView implements FrameOwner {
     const spectating = human !== undefined && w.fighters[human].state === 'down';
     if (spectating !== this.spectating) { this.spectating = spectating; document.getElementById('hud')?.classList.toggle('spectating', spectating); if (spectating) this.banner('SPECTATING', 'bad', 'You are out. Back in next round.'); else this.leaveBroadcast(); }
     if (elapsed < this.holdUntil) this.accumulator = 0;
-    else if (!this.paused && this.started && !(human !== undefined && !spectating && !engine.input.pointerLocked && !this.match.done && !net)) {
+    else if (!this.paused && this.started) {
       const scale = elapsed < this.slowUntil ? Math.min(this.slowScale, this.speed) : this.speed;
       // Online and far behind the host (a rejoin, a background tab): run the backlog off silently.
-      if (net && net.behind(this.netTick) > 60) this.catchUp(net);
-      const behind = net ? net.behind(this.netTick) : 0;
-      // A guest plays the host's frames as they stream in: a touch faster while a few pile up,
-      // a touch slower as the buffer runs dry, so jitter never shows up as a lurch.
-      const pace = net && !net.isHost ? Math.min(1.5, Math.max(0.92, 1 + (behind - 3) * 0.05)) : 1;
+      if (net && net.behind(this.netTick) > 60) { this.unpredict(); this.catchUp(net); this.predTick = this.netTick; }
+      if (net) this.confirm(net);
+      // A guest runs its screen just far enough ahead that its commands reach the host in time:
+      // a touch faster when it trails that mark, a touch slower when it gets too far out.
+      const pace = net && !net.isHost ? Math.min(1.3, Math.max(0.8, 1 + (net.newest + net.ahead - this.predTick) * 0.04)) : 1;
       this.accumulator += dt * scale * pace;
       let steps = 0;
       let waiting = false;
       while (this.accumulator >= TICK_DT && steps < 6 * Math.max(1, this.speed)) {
-        let frame: NetFrame | undefined;
-        if (net) {
-          // Send this tick's command once (the room schedules it ahead), then step only on the agreed frame.
-          if (this.netSent <= this.netTick) {
-            net.submit(this.netTick, this.sampleHuman() ?? emptyCommand(), this.netCall);
-            this.netCall = undefined;
-            this.netSent = this.netTick + 1;
-          }
-          frame = net.take(this.netTick);
-          if (!frame) { waiting = true; this.accumulator = Math.min(this.accumulator, net.isHost ? TICK_DT * 6 : TICK_DT); break; }
-        }
+        if (net && this.match.done) { this.accumulator = 0; break; }
+        if (net && this.predTick - this.netTick >= MAX_PRED) { waiting = true; this.accumulator = Math.min(this.accumulator, TICK_DT); break; }
         w.fighters.forEach((f, i) => { this.previous[i].x = f.pos.x; this.previous[i].z = f.pos.z; });
-        if (frame) this.applyFrame(frame);
+        if (net) this.netStep(net);
         else this.match.tick(this.sampleHuman());
         engine.vfx.consume(w, w.events, (id) => {
           // Effects are lifted with the platform as a whole; hand back deck height.
@@ -1277,7 +1387,7 @@ export class MatchView implements FrameOwner {
       this.lookAhead(elapsed);
     }
 
-    if (this.match.done && !this.concluded) {
+    if ((net ? this.confirmedDone : this.match.done) && !this.concluded) {
       this.concluded = true;
       setTimeout(() => this.finish(), 2600);
     }
@@ -1877,6 +1987,7 @@ export class MatchView implements FrameOwner {
     this.disposed = true;
     this.closeModal?.();
     window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('pointerdown', this.onPress);
     document.removeEventListener('pointerlockchange', this.onLock);
     window.removeEventListener('gameinputunavailable', this.onNoInput);
     if (document.pointerLockElement) document.exitPointerLock();
