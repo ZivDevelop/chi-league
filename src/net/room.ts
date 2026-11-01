@@ -27,6 +27,8 @@ const DELAY = 6;
 const GUEST_LEAD = DELAY + 4;
 /** Lead ceiling, ~0.5 s: past this the link is too poor to play on anyway. */
 const MAX_LEAD = 30;
+/** Guest: how far, ~1/3 s, to keep running on while the host's frames are held up (it may be waiting on someone) before assuming it stopped. */
+const MAX_STALL = 20;
 /** A seat silent this long mid-match is handed to the AI. */
 const DROP_AFTER_MS = 8000;
 /** Host: how long a tick waits on a late player before going ahead with them standing still. */
@@ -55,7 +57,7 @@ type Msg =
   | { type: 'start'; start: MatchStart }
   | { type: 'rejoin'; start: MatchStart; state: LobbyState; from: number; frames: (NetFrame | null)[] }
   | { type: 'in'; t: number; cmd: InputCommand; call?: TeamCall }
-  | { type: 'frame'; t: number; f: NetFrame }
+  | { type: 'frame'; t: number; f: NetFrame; p?: number }
   | { type: 'slack'; m: number }
   | { type: 'hash'; t: number; h: number }
   | { type: 'desync'; t: number }
@@ -124,10 +126,13 @@ export class Room {
   private waitingSince = 0;
   /** Host: seats already waited on once; the match runs on without them until they send again. */
   private readonly lagging = new Set<number>();
-  /** Host: per seat, the tightest margin seen since the last report, and how many commands that covers. */
-  private readonly slack = new Map<number, { min: number; n: number; lateAt: number }>();
+  /** Host: per seat, the two tightest margins seen since the last report, and how many commands that covers. */
+  private readonly slack = new Map<number, { min: number; min2: number; n: number; lateAt: number }>();
   /** Newest frame heard of, so a client that fell behind knows how far. */
   private latest = -1;
+  /** Guest: the tick the host's own screen was on at its last frame, and when that frame came in. */
+  private hostTick = -1;
+  private hostAt = 0;
   /** How many ticks ahead this machine schedules its commands. */
   private lead = GUEST_LEAD;
   /** Last tick a command was sent for, so a growing lead fills the gap and a shrinking one never repeats. */
@@ -362,12 +367,20 @@ export class Room {
         if (m.from === 0) { this.state = m.state; this.beginMatch(m.start, true); }
         m.frames.forEach((f, i) => { if (f) this.frames.set(m.from + i, f); });
         this.latest = Math.max(this.latest, m.from + m.frames.length - 1);
+        this.hostTick = this.latest;
+        this.hostAt = performance.now();
         return;
-      case 'frame': this.frames.set(m.t, m.f); this.latest = Math.max(this.latest, m.t); return;
+      case 'frame':
+        this.frames.set(m.t, m.f);
+        this.latest = Math.max(this.latest, m.t);
+        this.hostTick = m.p ?? m.t;
+        this.hostAt = performance.now();
+        return;
       case 'slack':
         // Commands landing with almost no time to spare (or late): schedule further ahead. Plenty spare: come closer.
-        if (m.m < 2) this.lead = Math.min(MAX_LEAD, this.lead + 2 - m.m + 1);
-        else if (m.m > 6) this.lead = Math.max(DELAY, this.lead - 1);
+        // Steps stay small, so one resent packet does not push the screen far ahead for seconds after.
+        if (m.m < 1) this.lead = Math.min(MAX_LEAD, this.lead + Math.min(3, 1 - m.m));
+        else if (m.m > 5) this.lead = Math.max(DELAY, this.lead - 1);
         return;
       case 'desync': this.onDesync(m.t); return;
       case 'skipVotes': this.onSkipVote(m.votes, m.need); return;
@@ -463,8 +476,19 @@ export class Room {
     this.lastSent = t;
   }
 
-  /** Guest: how many ticks past the newest agreed frame to predict, tuned by the host's feedback. */
-  get ahead(): number { return this.isHost ? 0 : this.lead; }
+  /**
+   * Guest: how many ticks past the newest agreed frame to predict: the lead the host's
+   * feedback tunes, plus however far the host has moved on while its frames are held up
+   * in transit. Slowing down for a delayed packet would make our own commands late.
+   */
+  get ahead(): number {
+    if (this.isHost) return 0;
+    const host = this.hostTick + Math.min(MAX_STALL, (performance.now() - this.hostAt) / (1000 / 60));
+    return host - this.latest + this.lead;
+  }
+
+  /** Host: the tick its own screen is playing (its newest command), which runs on while it waits on others. */
+  private screenTick(): number { return this.seat >= 0 ? Math.max(this.nextFinal - 1, this.lastSent) : this.nextFinal - 1; }
   /** The newest agreed frame heard of. */
   get newest(): number { return this.latest; }
 
@@ -510,7 +534,9 @@ export class Room {
   private receive(seat: number, t: number, cmd: InputCommand, call?: TeamCall): void {
     this.heard.set(seat, performance.now());
     const margin = t - this.nextFinal;
-    if (seat !== this.seat) this.report(seat, margin);
+    // Early enough means before the host's own screen plays that tick, not just before it is agreed:
+    // measured against the agreed frames, a host stuck waiting on someone would never catch up.
+    if (seat !== this.seat) this.report(seat, t - this.screenTick() - 1);
     // Commands for ticks already played (a client still catching up) do not count as being back.
     if (margin < 0) return;
     if (!this.live.has(seat)) {
@@ -528,16 +554,18 @@ export class Room {
 
   /** Host: tell a guest how early its commands land, so it can tune its lead. Late ones are reported at once. */
   private report(seat: number, margin: number): void {
-    const s = this.slack.get(seat) ?? { min: Infinity, n: 0, lateAt: 0 };
-    s.min = Math.min(s.min, margin);
+    const s = this.slack.get(seat) ?? { min: Infinity, min2: Infinity, n: 0, lateAt: 0 };
+    if (margin < s.min) { s.min2 = s.min; s.min = margin; } else s.min2 = Math.min(s.min2, margin);
     s.n += 1;
     const now = performance.now();
     const late = margin < 0 && now - s.lateAt > 250;
     if (s.n >= SLACK_EVERY || late) {
       const token = this.start?.seats[seat]?.peer;
-      for (const [id, t] of this.tokens) if (t === token) this.conns.get(id)?.send({ type: 'slack', m: s.min } satisfies Msg);
+      // The second earliest of the batch: one delayed packet is not the connection's real margin.
+      const m = late ? margin : s.min2;
+      for (const [id, t] of this.tokens) if (t === token) this.conns.get(id)?.send({ type: 'slack', m } satisfies Msg);
       if (late) s.lateAt = now;
-      s.min = Infinity;
+      s.min = s.min2 = Infinity;
       s.n = 0;
     }
     this.slack.set(seat, s);
@@ -563,7 +591,7 @@ export class Room {
       if (this.backOut.length) f.back = this.backOut;
       this.dropsOut = [];
       this.backOut = [];
-      this.broadcast({ type: 'frame', t: this.nextFinal, f });
+      this.broadcast({ type: 'frame', t: this.nextFinal, f, p: this.screenTick() });
       this.frames.set(this.nextFinal, f);
       this.history[this.nextFinal] = f;
       this.latest = this.nextFinal;

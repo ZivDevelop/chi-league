@@ -190,6 +190,8 @@ export class MatchView implements FrameOwner {
   private camLift = 0;
   /** The sim clock waits for the Final Round intro to finish. */
   private holdUntil = 0;
+  /** Online: per fighter, how far the screen still shows them from where a rollback moved them; fades out. */
+  private readonly drift: { x: number; z: number }[] = [];
 
   private teamVo(side: number): Clip { return teamClip(this.opts.teams[side].mascot, side as 0 | 1); }
   /** A bender, named with their team so the crowd knows which side: "[the Scorchtails] [FIREBENDER!]". */
@@ -1359,7 +1361,16 @@ export class MatchView implements FrameOwner {
       const scale = elapsed < this.slowUntil ? Math.min(this.slowScale, this.speed) : this.speed;
       // Online and far behind the host (a rejoin, a background tab): run the backlog off silently.
       if (net && net.behind(this.netTick) > 60) { this.unpredict(); this.catchUp(net); this.predTick = this.netTick; }
-      if (net) this.confirm(net);
+      if (net) {
+        // A late command rewrote the recent past: ease players onto the corrected path instead of snapping.
+        const before = w.fighters.map((f) => ({ x: f.pos.x, z: f.pos.z }));
+        this.confirm(net);
+        w.fighters.forEach((f, i) => {
+          const d = (this.drift[i] ??= { x: 0, z: 0 });
+          const dx = before[i].x - f.pos.x, dz = before[i].z - f.pos.z;
+          if (Math.hypot(d.x + dx, d.z + dz) < 3) { d.x += dx; d.z += dz; } else { d.x = 0; d.z = 0; }
+        });
+      }
       // A guest runs its screen just far enough ahead that its commands reach the host in time:
       // a touch faster when it trails that mark, a touch slower when it gets too far out.
       const pace = net && !net.isHost ? Math.min(1.3, Math.max(0.8, 1 + (net.newest + net.ahead - this.predTick) * 0.04)) : 1;
@@ -1393,9 +1404,12 @@ export class MatchView implements FrameOwner {
     }
 
     const alpha = this.paused ? 0 : Math.min(this.accumulator / TICK_DT, 1);
+    const ease = Math.exp(-dt / 0.1);
     w.fighters.forEach((f, i) => {
-      const x = this.previous[i].x + (f.pos.x - this.previous[i].x) * alpha;
-      const z = this.previous[i].z + (f.pos.z - this.previous[i].z) * alpha;
+      const d = this.drift[i] ?? { x: 0, z: 0 };
+      d.x *= ease; d.z *= ease;
+      const x = this.previous[i].x + (f.pos.x - this.previous[i].x) * alpha + d.x;
+      const z = this.previous[i].z + (f.pos.z - this.previous[i].z) * alpha + d.z;
       // Benched for an element clash: off the deck entirely, not lying on it.
       this.views[i].group.visible = !f.benched;
       this.views[i].sync(w, f, x, z, dt, elapsed, this.paused || w.hitstop > 0 ? 0 : alpha);
