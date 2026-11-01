@@ -53,6 +53,11 @@ export class FighterView {
   private readonly standRing: THREE.Group;
   /** Set by the match view while this bender is on a Last Stand. */
   lastStand = false;
+  /** The share of the Last Stand surge still left, 0..1, and whether it has run dry. */
+  standLeft = 1;
+  standSpent = false;
+  /** The surge's countdown: a gold arc around the rings that drains to red. */
+  private readonly standTimer: THREE.Mesh;
   private readonly shadow: THREE.Mesh;
   private readonly trail: THREE.Mesh;
   private readonly dodgeAura: DodgeAura;
@@ -116,6 +121,13 @@ export class FighterView {
     this.standRing.position.y = 0.05;
     this.standRing.visible = false;
     this.group.add(this.standRing);
+    // One theta band, so the draw range trims it from the start like a clock hand.
+    const timerGeo = new THREE.RingGeometry(1.5, 1.66, 64, 1, Math.PI / 2, Math.PI * 2);
+    timerGeo.rotateX(-Math.PI / 2);
+    this.standTimer = new THREE.Mesh(timerGeo, glow(0xffc83d, 0.9));
+    this.standTimer.position.y = 0.06;
+    this.standTimer.visible = false;
+    this.group.add(this.standTimer);
 
     // Blob shadow: grounds the fighter far better than the shadow map alone at
     // this camera distance, and it is the main cue for jump height.
@@ -268,7 +280,16 @@ export class FighterView {
       this.shadow.visible = true;
       this.aura.visible = true;
     }
-    this.standRing.visible = this.lastStand && !fighter.falling && fighter.state !== 'down';
+    const standing = this.lastStand && !fighter.falling && fighter.state !== 'down';
+    this.standRing.visible = standing && !this.standSpent;
+    this.standTimer.visible = standing && !this.standSpent;
+    if (this.standTimer.visible) {
+      const left = Math.max(0, Math.min(1, this.standLeft));
+      this.standTimer.geometry.setDrawRange(0, Math.ceil(64 * left) * 6);
+      const mat = this.standTimer.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(left > 0.5 ? 0xffc83d : left > 0.25 ? 0xff8a2a : 0xff3b2a);
+      mat.opacity = left > 0.25 ? 0.9 : 0.55 + 0.4 * Math.abs(Math.sin(elapsed * 10));
+    }
     if (this.standRing.visible) {
       const pulse = 1 + Math.sin(elapsed * 9) * 0.12;
       this.standRing.scale.setScalar(pulse);

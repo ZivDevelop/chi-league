@@ -13,7 +13,7 @@ import { adjustTier, PERSONALITIES, type Personality, type PlayDifficulty } from
 import type { ElementId } from '@/data/elements';
 import { emptyCommand, type InputCommand } from '@/input/command';
 import { createRng, random, type RngState } from '@/sim/rng';
-import { ticks, type WorldState } from '@/sim/types';
+import { TICK_RATE, ticks, type WorldState } from '@/sim/types';
 import { createLeagueWorld } from '@/sim/world';
 import { createFighter, resetForRound } from '@/sim/fighter';
 import { step } from '@/sim/world';
@@ -27,21 +27,48 @@ import { STAT_IDS, type Bender, type StatId, type Stats, type Tactics, type Team
 /**
  * LAST STAND. The last bender standing against two or three gets a second
  * wind, so being down to one is a moment instead of a formality: harder to
- * hurt, harder to shove, faster, more chi, and (one against three) the
- * ultimate ready on the spot. Level 1 is one against two, level 2 one
- * against three.
+ * hurt, harder to shove, faster, more chi, and ultimate charge on the spot.
+ * Level 1 is one against two, level 2 one against three.
+ *
+ * It is a surge, not a round-long buff: it lasts `burst` seconds, and every
+ * knockout inside it buys `perKo` more and some health back. When it runs dry
+ * the bender is spent for the rest of the round, so it pays to go hunting
+ * rather than hide until the clock decides. Composure sets how big the surge
+ * is (`grit`); the Clutch quirk adds to it.
  */
 export const LAST_STAND = {
   enabled: true,
-  power: [1, 1.1, 1.4],
-  resist: [1, 0.9, 0.62],
-  stability: [1, 0.9, 0.6],
-  speed: [1, 1.06, 1.14],
-  chiRegen: [1, 1.25, 1.9],
+  power: [1, 1.1, 1.26],
+  resist: [1, 0.86, 0.74],
+  stability: [1, 0.86, 0.72],
+  speed: [1, 1.06, 1.1],
+  chiRegen: [1, 1.5, 1.7],
   /** Ultimate charge granted on the spot, and health back. */
-  ult: [0, 30, 100],
-  heal: [0, 4, 22],
+  ult: [0, 35, 60],
+  heal: [0, 8, 12],
+  burst: 12,
+  perKo: 6,
+  koHeal: 14,
+  /** The cost once the surge runs dry. */
+  spent: { power: 0.9, speed: 0.93, resist: 1.08 },
+  /** Surge size from composure: `low` at 40 or under, 1 at 85 or over. */
+  grit: { low: 0.6, from: 40, to: 85, clutch: 0.15 },
+  /** Enemy coaches at or above this aggression swarm a surge; below it they back off and wait it out. */
+  swarmAggression: 60,
+  /** Extra distance the waiting side keeps while the surge is up. */
+  standoff: 3,
 };
+
+export interface LastStandCall {
+  tick: number; seat: number; level: 1 | 2;
+  /** `start` and the 1v3 upgrade, `extend` on a knockout inside the surge, `spent` when it runs dry. */
+  kind: 'start' | 'extend' | 'spent';
+  /** Enemies still standing when it was called: the knockouts needed to win. */
+  need: number;
+}
+
+/** A Last Stand as the broadcast draws it. */
+export interface StandState { level: 1 | 2; left: number; total: number; spent: boolean }
 
 /**
  * A call from the coach (or the player, mid-fight) to their own benders:
@@ -63,8 +90,6 @@ export interface PraiseCall { tick: number; seat: number; kind: PraiseKind }
 /** Match damage totals the announcer calls out, per bender. */
 const DAMAGE_MILESTONES = [110, 200, 300];
 
-export interface LastStandCall { tick: number; seat: number; level: 1 | 2 }
-
 /** Stat points every bot gains when a human is playing. */
 const PLAY_MODE_EDGE = 14;
 
@@ -83,6 +108,8 @@ export interface BoxScore {
   pushes: number;
   ringOuts: number;
   parries: number;
+  /** Rounds won on a Last Stand. */
+  stands: number;
 }
 
 export interface Commentary { tick: number; text: string; tone: 'hype' | 'funny' | 'info' | 'bad'; team?: number }
@@ -138,6 +165,9 @@ export class LeagueMatch {
   private baseStability: number[] = [];
   /** Per seat: the Last Stand level reached this round. */
   private stand: number[] = [];
+  /** Per seat: when the Last Stand surge runs dry, and how long it was given in all. */
+  private standUntil: number[] = [];
+  private standTotal: number[] = [];
   /** Every Last Stand triggered, for the broadcast to call. */
   readonly lastStands: LastStandCall[] = [];
   /** Every hot-streak call, for the broadcast to voice. */
@@ -168,7 +198,7 @@ export class LeagueMatch {
       const team = i < home.lineup.length ? home.team : away.team;
       return new Bot(i, tierOf(b, stats[i], team.tactics), personaFor(b));
     });
-    this.box = this.benders.map((b) => ({ bender: b.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0 }));
+    this.box = this.benders.map((b) => ({ bender: b.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0 }));
     this.lastHitBy = this.benders.map(() => -1);
     this.nextTrip = this.benders.map(() => ticks(6 + random(this.rng) * 10));
     // Element synergies are coaching bonuses that are always on.
@@ -255,13 +285,28 @@ export class LeagueMatch {
     const wins = w.round.teamWins ?? [0, 0];
     const up = [0, 1].map((t) => w.fighters.filter((f) => (f.team ?? 0) === t && f.state !== 'down' && !f.falling).length);
     w.fighters.forEach((f, i) => {
-      const b = this.benders[i];
       const t = f.team ?? 0;
       if (LAST_STAND.enabled && up[t] === 1 && up[1 - t] >= 2 && f.state !== 'down' && !f.falling && !f.benched) {
         const level = (up[1 - t] >= 3 ? 2 : 1) as 1 | 2;
-        if (level > this.stand[i]) this.triggerLastStand(i, level);
+        if (level > this.stand[i]) this.triggerLastStand(i, level, up[1 - t]);
       }
-      const lv = this.stand[i];
+      if (this.stand[i] && this.standUntil[i] > 0 && w.tick >= this.standUntil[i]) {
+        this.standUntil[i] = -1;
+        this.lastStands.push({ tick: w.tick, seat: i, level: this.stand[i] as 1 | 2, kind: 'spent', need: up[1 - t] });
+        this.say(w.tick, `${this.nameOf(i)} is running on fumes — the surge is gone!`, 'info', 1 - t);
+      }
+    });
+    this.reactToStands();
+    w.fighters.forEach((f, i) => {
+      const b = this.benders[i];
+      const t = f.team ?? 0;
+      // A live surge scales by grit; a spent one leaves the bender a step slow.
+      const surging = this.standUntil[i] > 0;
+      const spent = this.stand[i] > 0 && this.standUntil[i] < 0;
+      const g = surging ? this.gritOf(i) : 0;
+      const lv = surging ? this.stand[i] : 0;
+      const surge = (k: 'power' | 'resist' | 'stability' | 'speed' | 'chiRegen') => 1 + (LAST_STAND[k][lv] - 1) * g;
+      const tired = spent ? LAST_STAND.spent : { power: 1, speed: 1, resist: 1 };
       // Grouped up: a teammate at your shoulder covers you and backs your shots.
       const covered = this.calls[t].formation === 'group' && w.fighters.some((o) => o !== f && (o.team ?? 0) === t && o.state !== 'down' && !o.falling && Math.hypot(o.pos.x - f.pos.x, o.pos.z - f.pos.z) < GROUP_COVER.range);
       const cover = covered ? GROUP_COVER : { power: 1, resist: 1 };
@@ -273,11 +318,11 @@ export class LeagueMatch {
         * (round === 1 ? 1 + 0.04 * tg(b, 'starter') : 1)
         * (round >= 3 ? 1 + 0.05 * tg(b, 'closer') : 1);
       const quick = round === 1 ? 1 + 0.04 * tg(b, 'starter') : 1;
-      f.powerScale = this.basePower[i] * clutch * trait * LAST_STAND.power[lv] * cover.power;
-      f.damageResistance = this.baseTough[i] * LAST_STAND.resist[lv] * cover.resist;
-      f.speedScale = this.baseSpeed[i] * quick * LAST_STAND.speed[lv];
-      f.chiRegenScale = this.baseRegen[i] * LAST_STAND.chiRegen[lv];
-      f.stability = this.baseStability[i] * LAST_STAND.stability[lv];
+      f.powerScale = this.basePower[i] * clutch * trait * surge('power') * tired.power * cover.power;
+      f.damageResistance = this.baseTough[i] * surge('resist') * tired.resist * cover.resist;
+      f.speedScale = this.baseSpeed[i] * quick * surge('speed') * tired.speed;
+      f.chiRegenScale = this.baseRegen[i] * surge('chiRegen');
+      f.stability = this.baseStability[i] * surge('stability');
       if (b.quirks.includes('cabbage') && w.tick >= this.nextTrip[i] && f.state === 'idle' && f.grounded) {
         this.nextTrip[i] = w.tick + ticks(7 + random(this.rng) * 12);
         if (random(this.rng) < 0.55) {
@@ -293,14 +338,57 @@ export class LeagueMatch {
     });
   }
 
-  private triggerLastStand(i: number, level: 1 | 2): void {
+  /** How big this bender's surge is: composure, plus a kick for the Clutch quirk. */
+  private gritOf(i: number): number {
+    const { low, from, to, clutch } = LAST_STAND.grit;
+    const b = this.benders[i];
+    const k = Math.max(0, Math.min(1, (b.stats.composure - from) / (to - from)));
+    return low + (1 - low) * k + (b.quirks.includes('clutch') ? clutch : 0);
+  }
+
+  /** What a seat's Last Stand looks like right now, for the broadcast. Null when there is none. */
+  standOf(i: number): StandState | null {
+    const lv = this.stand[i];
+    if (!lv) return null;
+    const left = this.standUntil[i] > 0 ? Math.max(0, (this.standUntil[i] - this.world.tick) / TICK_RATE) : 0;
+    return { level: lv as 1 | 2, left, total: this.standTotal[i] / TICK_RATE, spent: this.standUntil[i] < 0 };
+  }
+
+  /**
+   * The other side's answer to a live surge. An aggressive coach swarms it
+   * shoulder to shoulder; a patient one backs off and lets the clock on the
+   * surge run down. Spent, or no surge at all, and everyone plays as normal.
+   */
+  private reactToStands(): void {
+    const w = this.world;
+    for (const t of [0, 1]) {
+      const hunted = w.fighters.some((f, i) => (f.team ?? 0) !== t && this.standUntil[i] > 0 && f.state !== 'down' && !f.falling);
+      const swarm = this.sideOf(t).team.tactics.aggression >= LAST_STAND.swarmAggression;
+      w.fighters.forEach((f, i) => {
+        const bot = this.bots[i];
+        if (!bot || (f.team ?? 0) !== t) return;
+        bot.standoff = hunted && !swarm ? LAST_STAND.standoff : 0;
+        bot.formation = hunted && swarm ? 'group' : this.calls[t].formation;
+      });
+    }
+  }
+
+  private triggerLastStand(i: number, level: 1 | 2, need: number): void {
     const f = this.world.fighters[i];
     const gained = level - this.stand[i];
+    const first = !this.stand[i];
     this.stand[i] = level;
-    f.ult = Math.min(FIGHTER.maxUlt, f.ult + LAST_STAND.ult[level] * (gained === 2 ? 1 : level === 2 ? 0.7 : 1));
-    f.hp = Math.min(f.maxHp ?? FIGHTER.maxHp, f.hp + LAST_STAND.heal[level]);
+    const g = this.gritOf(i);
+    f.ult = Math.min(FIGHTER.maxUlt, f.ult + LAST_STAND.ult[level] * g * (gained === 2 ? 1 : level === 2 ? 0.5 : 1));
+    f.hp = Math.min(f.maxHp ?? FIGHTER.maxHp, f.hp + LAST_STAND.heal[level] * g);
     f.chi = f.chiCap ?? FIGHTER.maxChi;
-    this.lastStands.push({ tick: this.world.tick, seat: i, level });
+    // A fresh surge on the first call; going from 1v2 to 1v3 tops it back up.
+    const burst = ticks(LAST_STAND.burst);
+    if (first || this.standUntil[i] < 0) { this.standUntil[i] = this.world.tick + burst; this.standTotal[i] = burst; } else {
+      const gain = Math.max(0, this.world.tick + burst - this.standUntil[i]);
+      this.standUntil[i] += gain; this.standTotal[i] += gain;
+    }
+    this.lastStands.push({ tick: this.world.tick, seat: i, level, kind: 'start', need });
     const name = this.nameOf(i);
     this.say(this.world.tick, level === 2
       ? pick(this.rng, [
@@ -356,12 +444,22 @@ export class LeagueMatch {
           this.adjustGamePlans();
           this.firstBlood = false;
           this.stand.fill(0);
+          this.standUntil.fill(0);
           this.roundKos = this.benders.map(() => 0);
           this.say(w.tick, e.clash ? `ELEMENT CLASH! The ${e.clash}benders settle it one on one!` : e.duel ? 'CHAMPIONS CLASH! No shared element, so the best bender on each side settles it one on one!' : `Round ${e.number} — FIGHT!`, 'hype');
           break;
         case 'roundEnd': {
           const name = e.winner === null ? null : e.winner === 0 ? this.options.home.team.name : this.options.away.team.name;
           this.say(w.tick, name ? `${name} take round ${w.round.number}!` : `Round ${w.round.number} is a dead heat!`, 'hype', e.winner ?? undefined);
+          // A Last Stand that won the round goes in the book.
+          w.fighters.forEach((f, i) => {
+            if (!this.stand[i] || e.winner === null || (f.team ?? 0) !== e.winner) return;
+            this.box[i].stands += 1;
+            this.say(w.tick, pick(this.rng, [
+              `${this.nameOf(i)} did it ALONE! That Last Stand will be talked about for years!`,
+              `One bender, one round, one LEGEND. ${this.nameOf(i)}!`,
+            ]), 'hype', e.winner);
+          });
           break;
         }
         case 'matchEnd': {
@@ -390,11 +488,25 @@ export class LeagueMatch {
     });
   }
 
+  /** A knockout inside the surge feeds it: more time, some health back. */
+  private extendStand(i: number, kos: number): void {
+    const w = this.world;
+    const f = w.fighters[i];
+    const gain = ticks(LAST_STAND.perKo) * kos;
+    this.standUntil[i] += gain;
+    this.standTotal[i] += gain;
+    f.hp = Math.min(f.maxHp ?? FIGHTER.maxHp, f.hp + LAST_STAND.koHeal * kos);
+    const t = f.team ?? 0;
+    const need = w.fighters.filter((o) => (o.team ?? 0) !== t && !o.benched && o.state !== 'down' && !o.falling).length;
+    this.lastStands.push({ tick: w.tick, seat: i, level: this.stand[i] as 1 | 2, kind: 'extend', need });
+  }
+
   /** Spots knockouts and damage milestones as they happen and calls the hot hands. */
   private watchForm(): void {
     this.box.forEach((line, i) => {
       const kos = line.knockouts - (this.seenKos[i] ?? 0);
       this.seenKos[i] = line.knockouts;
+      if (kos > 0 && this.standUntil[i] > 0) this.extendStand(i, kos);
       if (kos > 0) {
         this.roundKos[i] = (this.roundKos[i] ?? 0) + kos;
         const r = this.roundKos[i];
@@ -688,7 +800,7 @@ export class LeagueMatch {
     f.damageResistance = toughnessOf(bender);
     this.world.fighters[seat] = f;
     this.benched.push(this.box[seat]);
-    this.box[seat] = { bender: bender.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0 };
+    this.box[seat] = { bender: bender.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0 };
     this.benders[seat] = bender;
     if (this.bots[seat]) this.bots[seat] = new Bot(seat, tierOf(bender, effectiveStats(bender), this.sideOf(f.team ?? 0).team.tactics), personaFor(bender));
     this.rebuildSeat(seat);

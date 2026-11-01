@@ -498,6 +498,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 #hud .banner.good { color: var(--gold); }
 #hud .banner.bad { color: #ff9aa5; }
 #hud .banner small { display: block; font-size: 0.32em; letter-spacing: 3px; font-family: var(--body); font-weight: 800; }
+#hud.stand-flash::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 200, 61, 0.45) 100%); animation: stand-flash 1.6s ease-out forwards; }
+@keyframes stand-flash { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
 #hud .crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); }
 #hud .crosshair::before, #hud .crosshair::after { content: ''; position: absolute; background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 3px rgba(0, 0, 0, 0.8); }
 #hud .crosshair::before { left: 10px; top: 2px; width: 2px; height: 18px; }

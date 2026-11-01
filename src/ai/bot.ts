@@ -100,6 +100,8 @@ export class Bot {
    * to sweep, slower to help), `free` plays its own game.
    */
   formation: "free" | "group" | "spread" = "free";
+  /** Extra range to keep, e.g. while waiting out an enemy's Last Stand surge. */
+  standoff = 0;
   private currentFoe: FighterId | null = null;
   private foeUntilTick = 0;
 
@@ -370,7 +372,7 @@ export class Bot {
 
     // A last wobble on the band so two plans in a row are rarely identical —
     // the Trickster wobbles most, the Zoner barely at all.
-    this.committedRange += randomSpread(rng, this.persona.mixup * 2.5);
+    this.committedRange += randomSpread(rng, this.persona.mixup * 2.5) + this.standoff;
     this.committedRange = Math.max(2.5, this.committedRange);
 
     // Occasionally set up a feint: give ground for a beat while holding fire, to

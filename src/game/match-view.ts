@@ -23,7 +23,7 @@ import { dirToYaw, yawToDir } from '@/sim/vec';
 import { LEAGUE_MATCH, SPLASH_DEPTH, territory, zoneLine } from '@/sim/zones';
 import type { LeagueMatch, PepTalk, TeamCall } from '@/league/match';
 import type { PreviewCard } from '@/league/preview';
-import { PEP_TALKS } from '@/league/match';
+import { LAST_STAND, PEP_TALKS } from '@/league/match';
 import type { Bender, Tactics, Team, TeamColors } from '@/league/types';
 import { benderOvr } from '@/league/ratings';
 import { esc, h, modal, toast } from '@/ui/dom';
@@ -159,6 +159,10 @@ export class MatchView implements FrameOwner {
   private lostRound = [false, false];
   /** Last Stands already called. */
   private seenStands = 0;
+  /** Per seat: the last surge second a heartbeat sounded for. */
+  private lastBeat: number[] = [];
+  /** The music is leaning in for a live surge. */
+  private surgeMusic = false;
   private seenPraise = 0;
   /** The team-call wheel, while it is open. */
   private wheel: HTMLElement | null = null;
@@ -589,17 +593,46 @@ export class MatchView implements FrameOwner {
       const f = this.world.fighters[s.seat];
       const ours = (f.team ?? 0) === this.opts.mine;
       const who = short(this.match.benders[s.seat]).toUpperCase();
+      const mine = s.seat === this.humanSeat;
+      const goal = `knock out ${s.need} to win`;
+      const tone = ours ? 'good' : 'bad';
       this.views[s.seat].lastStand = true;
-      if (s.level === 2) {
-        this.banner('LAST STAND', ours ? 'good' : 'bad', s.seat === this.humanSeat ? 'Ultimate ready · harder to hurt · go!' : `${who} · 1 vs 3 · ultimate ready`);
-        announcer.say([...this.elVo(s.seat), 'last_stand'], 4);
-        this.engine.stage.cheer(1.2);
-        if (this.broadcasting) { this.director.cue('ultimate', s.seat, s.seat, elapsed); this.slowMo(elapsed, 1.2, 0.35); }
-      } else {
-        this.banner(`${who}: LAST STAND`, ours ? 'good' : 'bad', '1 vs 2');
+      if (s.kind === 'extend') {
+        this.banner(s.need ? `+${LAST_STAND.perKo}s` : 'CLEARED!', tone, s.need ? `${who} feeds the surge · ${goal}` : '');
+        this.engine.stage.cheer(1);
+        this.engine.sfx.standSurge();
+        continue;
       }
+      if (s.kind === 'spent') {
+        this.banner(mine ? 'SURGE SPENT' : `${who} IS SPENT`, ours ? 'bad' : 'good', mine ? 'Slower and softer now · hang on' : ours ? 'Hang on!' : 'Go get them!');
+        continue;
+      }
+      // The moment: the crowd rises, the clock slows, the cameras find the bender.
+      this.banner(s.level === 2 ? 'LAST STAND' : `${who}: LAST STAND`, tone,
+        mine ? `${LAST_STAND.burst}s surge · every knockout buys more · ${goal}` : `${who} · 1 vs ${s.level + 1} · ${goal}`);
+      this.engine.sfx.standSurge();
+      announcer.say([...this.elVo(s.seat), 'last_stand'], s.level === 2 ? 4 : 3);
+      this.engine.stage.cheer(s.level === 2 ? 1.4 : 1.1);
+      this.hud.classList.remove('stand-flash');
+      void this.hud.offsetWidth;
+      this.hud.classList.add('stand-flash');
+      if (!this.opts.net) this.slowMo(elapsed, s.level === 2 ? 1.4 : 1, s.level === 2 ? 0.3 : 0.45);
+      if (this.broadcasting) this.director.cue('ultimate', s.seat, s.seat, elapsed);
     }
-    if (this.world.round.phase !== 'fight') this.views.forEach((v) => { v.lastStand = false; });
+    // The surge clock on the rings, the music leaning in, a heartbeat at the end.
+    let surging = false;
+    this.views.forEach((v, i) => {
+      const st = this.world.round.phase === 'fight' ? this.match.standOf(i) : null;
+      v.lastStand = !!st;
+      if (!st) return;
+      v.standLeft = st.total ? st.left / st.total : 0;
+      v.standSpent = st.spent;
+      if (st.spent) return;
+      surging = true;
+      const beat = Math.ceil(st.left);
+      if (st.left > 0 && beat <= 3 && beat !== this.lastBeat[i]) { this.lastBeat[i] = beat; this.engine.sfx.heartbeat(); }
+    });
+    if (surging !== this.surgeMusic) { this.surgeMusic = surging; this.engine.sfx.setSurge(surging); }
   }
 
   private banner(text: string, tone: 'good' | 'bad' | '' = '', small = ''): void {

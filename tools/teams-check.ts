@@ -46,7 +46,8 @@ const play = (seed: number, homeBase: number, awayBase: number) => {
       if (e.type === 'ringOut') ringOuts += 1;
     }
     for (const f of match.world.fighters) {
-      if (f.state === 'down' || f.falling || match.world.round.phase !== 'fight') continue;
+      // The decider's raised platform has no centre line: both duelists roam it.
+      if (f.state === 'down' || f.falling || match.world.round.phase !== 'fight' || match.world.round.ring) continue;
       const own = (f.team === 0 ? -1 : 1) * f.pos.z;
       if (own < -0.05) crossed += 1;
     }

@@ -233,7 +233,7 @@ export interface MatchReport {
   awayRounds: number;
   winner: 'home' | 'away';
   mvp?: string;
-  box: { bender: string; damage: number; taken?: number; knockouts: number; pushes: number; parries: number; ringOuts?: number }[];
+  box: { bender: string; damage: number; taken?: number; knockouts: number; pushes: number; parries: number; ringOuts?: number; stands?: number }[];
   played: 'live' | 'watched' | 'sim';
   highlights: string[];
 }
@@ -385,10 +385,16 @@ export const recordPlayerMatch = (c: Career, fixture: Fixture, report: MatchRepo
     if (line) { b.career.knockouts += line.knockouts; b.career.pushes += line.pushes; }
     if (mvp) b.career.mvps += 1;
     if (line) logMatchLine(c, b, fixture, report, line, won, mvp);
-    const xp = Math.round(25 + (won ? 20 : 0) + (mvp ? 25 : 0) + (line ? line.knockouts * 8 + line.pushes * 3 : 0));
+    // Winning a round alone is the stuff of legend: a story, a lift in mood, and a little extra for the Clutch.
+    const stands = line?.stands ?? 0;
+    if (stands) {
+      b.career.stands = (b.career.stands ?? 0) + stands;
+      news(c, `${display(b)} won a round ALONE against ${c.teams[home ? fixture.away : fixture.home].name}. The Gazette is calling it the Last Stand of the season.`, 'good', 'club', 'LAST STAND HERO');
+    }
+    const xp = Math.round(25 + (won ? 20 : 0) + (mvp ? 25 : 0) + (line ? line.knockouts * 8 + line.pushes * 3 : 0) + stands * 15);
     rewards.push({ kind: 'xp', label: `${display(b)}${mvp ? ' — MVP!' : ''}`, amount: xp, bender: b.id, good: true });
     growBender(c, b, xp, rewards);
-    b.morale = clamp(b.morale + moraleSwing(b, (won ? 6 : -5) + (mvp ? 6 : 0)), 5, 100);
+    b.morale = clamp(b.morale + moraleSwing(b, (won ? 6 : -5) + (mvp ? 6 : 0) + stands * (b.quirks.includes('clutch') ? 6 : 4)), 5, 100);
     b.fatigue = clamp(b.fatigue + Math.round(18 * (1 - 0.15 * tg(b, 'stamina')) * (1 - [0, 0.06, 0.06, 0.18, 0.18, 0.3][lvl(c, 'canteen')])), 0, 100);
     const risk = (0.02 + Math.max(0, b.fatigue - 55) / 300) * (b.quirks.includes('lucky') ? 0.5 : 1) * (1 - lvl(c, 'medic') * 0.18) * Math.max(0.2, 1 - 0.22 * tg(b, 'durability'));
     if (rand(c) < risk) {

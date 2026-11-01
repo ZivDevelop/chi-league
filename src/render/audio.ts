@@ -731,6 +731,32 @@ export class Sfx {
     for (let i = 0; i < 4; i++) this.hiss({ duration: 0.22, gain: 0.1, type: 'bandpass', from: 900, to: 260, q: 1.5, delay: 0.2 + i * seconds / 4 });
   }
 
+  /** A Last Stand waking up: a deep swell into a gong. */
+  standSurge(): void {
+    this.tone({ duration: 1.3, gain: 0.3, from: 40, to: 110, type: 'sawtooth', send: 1 });
+    this.hiss({ duration: 1.1, gain: 0.18, type: 'bandpass', from: 300, to: 2400, q: 1.4, send: 1 });
+    this.gong(123, 0.26, 0.9);
+  }
+
+  /** One heartbeat, for the last seconds of a surge. */
+  heartbeat(): void {
+    this.tone({ duration: 0.18, gain: 0.32, from: 70, to: 40, type: 'sine' });
+    this.tone({ duration: 0.2, gain: 0.22, from: 64, to: 36, type: 'sine', delay: 0.22 });
+  }
+
+  /** The arena music leans in while a Last Stand surge is up: a touch faster and louder. */
+  setSurge(on: boolean): void {
+    const bed = this.ambience;
+    if (!bed) return;
+    const t = this.now;
+    bed.source.playbackRate.cancelScheduledValues(t);
+    bed.source.playbackRate.setValueAtTime(bed.source.playbackRate.value, t);
+    bed.source.playbackRate.linearRampToValueAtTime(on ? 1.1 : 1, t + 0.8);
+    bed.gain.gain.cancelScheduledValues(t);
+    bed.gain.gain.setValueAtTime(Math.max(0.0001, bed.gain.gain.value), t);
+    bed.gain.gain.linearRampToValueAtTime(on ? 0.5 : 0.32, t + 0.8);
+  }
+
   /** The ring locking into place: a heavy stone "thoom" under a gong swell. */
   ringLock(): void {
     this.tone({ duration: 1.1, gain: 0.42, from: 70, to: 24, type: 'sine', send: 1 });

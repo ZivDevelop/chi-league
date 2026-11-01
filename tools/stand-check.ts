@@ -9,8 +9,8 @@ import { createRng } from '../src/sim/rng';
 import { TICK_RATE } from '../src/sim/types';
 
 const MATCHES = Number(process.argv[2] ?? 60);
-const res = { 1: { n: 0, won: 0, kos: 0, secs: 0 }, 2: { n: 0, won: 0, kos: 0, secs: 0 } } as Record<number, { n: number; won: number; kos: number; secs: number }>;
-let rounds = 0;
+const res = { 1: { n: 0, won: 0, kos: 0, secs: 0, clock: 0 }, 2: { n: 0, won: 0, kos: 0, secs: 0, clock: 0 } } as Record<number, { n: number; won: number; kos: number; secs: number; clock: number }>;
+let rounds = 0; let extended = 0;
 for (let m = 0; m < MATCHES; m++) {
   const seed = 900 + m;
   const rng = createRng(seed);
@@ -24,6 +24,7 @@ for (let m = 0; m < MATCHES; m++) {
     const w = match.world;
     while (seen < match.lastStands.length) {
       const s = match.lastStands[seen++];
+      if (s.kind !== 'start') { if (s.kind === 'extend') extended++; continue; }
       const team = w.fighters[s.seat].team ?? 0;
       open = open.filter((o) => o.seat !== s.seat);
       open.push({ seat: s.seat, level: s.level, team, tick: w.tick, downs: w.fighters.filter((f) => (f.team ?? 0) !== team && (f.state === 'down' || f.falling)).length });
@@ -32,7 +33,7 @@ for (let m = 0; m < MATCHES; m++) {
       rounds++;
       for (const o of open) {
         const r = res[o.level]; r.n++;
-        if (e.winner === o.team) r.won++;
+        if (e.winner === o.team) { r.won++; if (w.fighters.some((f) => (f.team ?? 0) !== o.team && !f.benched && f.state !== 'down' && !f.falling)) r.clock++; }
         r.kos += w.fighters.filter((f) => (f.team ?? 0) !== o.team && !f.benched && (f.state === 'down' || f.falling)).length - o.downs;
         r.secs += (w.tick - o.tick) / TICK_RATE;
       }
@@ -41,4 +42,5 @@ for (let m = 0; m < MATCHES; m++) {
   }
 }
 console.log('rounds', rounds);
-for (const lv of [1, 2]) { const r = res[lv]; console.log(`level ${lv} (1v${lv + 1}): ${r.n} stands, won ${r.won} (${r.n ? (100 * r.won / r.n).toFixed(0) : 0}%), KOs/stand ${(r.kos / (r.n || 1)).toFixed(2)}, lasted ${(r.secs / (r.n || 1)).toFixed(1)}s`); }
+for (const lv of [1, 2]) { const r = res[lv]; console.log(`level ${lv} (1v${lv + 1}): ${r.n} stands, won ${r.won} (${r.n ? (100 * r.won / r.n).toFixed(0) : 0}%), KOs/stand ${(r.kos / (r.n || 1)).toFixed(2)}, lasted ${(r.secs / (r.n || 1)).toFixed(1)}s, wins on the clock ${r.clock}`); }
+console.log('knockouts that extended a surge', extended);
