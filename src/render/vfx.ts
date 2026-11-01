@@ -1,0 +1,1950 @@
+import { ARENA } from '@/data/arena';
+import * as THREE from 'three';
+import { flowingAttack } from './effects/flow';
+import {
+  abilityOf,
+  activeAbilityOf,
+  getKit,
+  type ElementId,
+} from '@/data/elements';
+import type { Projectile, SimEvent, WorldState } from '@/sim/types';
+import { yawToDir } from '@/sim/vec';
+import { effectsFor, type EffectContext } from './effects';
+import { PROJECTILE_MODELS, type ModelAnim } from './effects/models';
+import { loft } from './geometry';
+import {
+  fire,
+  getSparkTexture,
+  glow,
+  matter,
+  paletteOf,
+  type ElementPalette,
+} from './materials';
+
+interface Transient {
+  object: THREE.Object3D;
+  age: number;
+  life: number;
+  /** @param k normalised age 0..1 */
+  update: (object: THREE.Object3D, dt: number, k: number) => void;
+}
+
+/** Per-burst spark state, simulated on the CPU — cheap at these counts. */
+interface SparkData {
+  velocities: Float32Array;
+  gravity: number;
+  drag: number;
+}
+
+const FIRE_CORE = 0xfff2cf;
+const FIRE_MID = 0xffa53a;
+
+/**
+ * All combat visuals.
+ *
+ * Everything on fire is built the same way: several ADDITIVE shells stacked
+ * from a white-hot core out to a deep orange corona. Additive blending is what
+ * makes it read as light rather than as an orange object, and it means
+ * overlapping effects brighten instead of muddying.
+ *
+ * This layer is strictly read-only over sim state: it reacts to events and to
+ * fighter state, and never writes back.
+ */
+export class Vfx implements EffectContext {
+  readonly group = new THREE.Group();
+
+  private readonly projectiles = new Map<number, THREE.Object3D>();
+  private readonly walls = new Map<number, THREE.Object3D>();
+  private readonly transients: Transient[] = [];
+  private readonly cones: (THREE.Group | null)[] = [null, null];
+  private readonly waves: (THREE.Group | null)[] = [null, null];
+  private readonly hazards = new Map<number, THREE.Object3D>();
+  private readonly charges: (THREE.Object3D | null)[] = [null, null];
+  private readonly shields: (THREE.Object3D | null)[] = [null, null];
+  private readonly frost: (THREE.Object3D | null)[] = [null, null];
+
+  /** Frees every effect still on screen. For throwaway layers; the arena's own lives for the session. */
+  dispose(): void {
+    disposeTree(this.group);
+    this.group.removeFromParent();
+  }
+
+  /** Consumes this tick's events. Call once per simulation step. */
+  consume(world: WorldState, events: SimEvent[], emissionPoint?: (fighter: number) => THREE.Vector3): void {
+    for (const e of events) {
+      const firstChild = this.group.children.length;
+      flowingAttack(this, e);
+      switch (e.type) {
+        case 'spawn':
+          this.addProjectile(e.projectile);
+          break;
+
+        case 'cast': {
+          const bespoke = effectsFor(e.ability)?.cast;
+          const f = world.fighters[e.fighter];
+          if (bespoke && f) {
+            const seconds = activeAbilityOf(f, e.ability)?.castTime ?? 1;
+            bespoke(this, { x: f.pos.x, y: f.y, z: f.pos.z, yaw: f.yaw, element: f.element, seconds });
+          }
+          break;
+        }
+
+        case 'release': {
+          const f = world.fighters.find((x) => x.id === e.fighter);
+          if (f) {
+            const dir = yawToDir(f.yaw);
+            const hand = emissionPoint?.(f.id);
+            this.muzzleFlash(
+              hand?.x ?? f.pos.x + dir.x * 0.62,
+              hand?.y ?? f.y + 1.32,
+              hand?.z ?? f.pos.z + dir.z * 0.62,
+              getKit(f.element).color,
+            );
+            effectsFor(e.ability)?.release?.(this, { x: f.pos.x, y: f.y, z: f.pos.z, yaw: f.yaw, element: f.element });
+          }
+          break;
+        }
+
+        case 'dodge': {
+          const f=world.fighters[e.fighter], p=paletteOf(f.element);
+          const ring=new THREE.Mesh(new THREE.RingGeometry(0.4,0.46,64),fire(p.mid,0.6));
+          ring.rotation.x=-Math.PI/2;ring.position.set(f.pos.x,0.05,f.pos.z);
+          this.push(ring,0.4,(obj,_dt,k)=>{obj.scale.setScalar(1+k*2);setOpacity(obj,1-k)});
+          if(f.element==='earth') this.rubble(f.pos.x,0.05,f.pos.z,9);
+          else this.embers(f.pos.x,0.3,f.pos.z,f.element==='fire'?22:12,3,0.55,p.spark);
+          break;
+        }
+
+        case 'clutch':
+          if (e.phase === 'start') this.clutchSave(world, e.fighter);
+          else this.clutchLand(world, e.fighter);
+          break;
+
+        case 'hit':
+          this.impact(e.pos.x, 1.15, e.pos.z, getKit(e.element).color, e.damage, e.element);
+          break;
+
+        case 'block':
+          this.blockSpark(e.pos.x, 1.15, e.pos.z);
+          break;
+
+        case 'deflect':
+          this.parryFlash(e.pos.x, e.height, e.pos.z, world.fighters[e.fighter].yaw);
+          this.deflectBurst(e.pos.x, e.height, e.pos.z, e.dirX, e.dirZ, e.element);
+          break;
+
+        case 'parry':
+          this.parryFlash(e.pos.x, 1.2, e.pos.z, world.fighters[e.fighter].yaw);
+          break;
+
+        case 'expire':
+          this.puff(e.pos.x, 1.05, e.pos.z, getKit(e.element).color);
+          break;
+
+        // Every case below asks the per-ability registry first and falls back to
+        // the generic, element-tinted effect. See src/render/effects.
+        case 'beam': {
+          const bespoke = effectsFor(e.ability)?.beam;
+          if (bespoke) bespoke(this, e);
+          else this.lightning(e.from.x, e.from.z, e.height, e.yaw, e.range, getKit(e.element).color);
+          break;
+        }
+
+        case 'arc': {
+          const bespoke = effectsFor(e.ability)?.arc;
+          if (bespoke) bespoke(this, e);
+          else this.lash(e.from.x, e.height, e.from.z, e.yaw, e.range, e.halfAngle, e.element);
+          break;
+        }
+
+        case 'shatter': {
+          const bespoke = effectsFor(e.ability)?.shatter;
+          if (bespoke) bespoke(this, e);
+          else this.shatterBurst(e.pos.x, e.height, e.pos.z, e.radius, e.element);
+          break;
+        }
+
+        case 'land':
+          if (e.speed > 4) this.dust(world.fighters[e.fighter].pos.x, world.fighters[e.fighter].pos.z);
+          break;
+
+        case 'clash':
+          this.clash(e.pos.x, e.height, e.pos.z, e.a, e.b);
+          break;
+
+        case 'reflect':
+          this.reflectFlash(e.pos.x, e.height, e.pos.z);
+          break;
+
+        case 'railHit':
+          this.railFlex(e.pos.x, e.height, e.pos.z, e.speed);
+          break;
+
+        case 'aoe': {
+          const bespoke = effectsFor(e.ability)?.aoe;
+          if (bespoke) bespoke(this, e);
+          else this.shockwave(e.pos.x, e.pos.z, e.radius, e.element, e.ultimate);
+          break;
+        }
+
+        case 'vortex': {
+          const bespoke = effectsFor(e.ability)?.vortex;
+          if (bespoke) bespoke(this, e);
+          else this.vortex(e.pos.x, e.pos.z, e.radius, e.element, e.inward);
+          break;
+        }
+
+        case 'wallHit':
+          this.rubble(e.pos.x, 1.1, e.pos.z, 6);
+          break;
+
+        case 'wallBreak':
+          this.rubble(e.pos.x, 1.0, e.pos.z, 22);
+          break;
+
+        case 'heal':
+          this.healGlow(world.fighters[e.fighter].pos.x, world.fighters[e.fighter].pos.z);
+          break;
+
+        case 'freeze':
+          this.freezeBurst(world.fighters[e.fighter].pos.x, world.fighters[e.fighter].pos.z);
+          break;
+
+        default:
+          break;
+      }
+      if(e.type==='beam'&&e.pitch){
+        const pivot=new THREE.Vector3(e.from.x,e.height+1.3,e.from.z);
+        const axis=new THREE.Vector3(Math.cos(e.yaw),0,Math.sin(e.yaw));
+        for(const child of this.group.children.slice(firstChild)){
+          child.position.sub(pivot).applyAxisAngle(axis,e.pitch).add(pivot);
+          child.rotateOnWorldAxis(axis,e.pitch);
+        }
+      }
+      if(world.floorAt && ['aoe','vortex','land','dodge','heal','freeze','wallHit','wallBreak'].includes(e.type)) {
+        const pos='pos' in e ? e.pos : 'fighter' in e ? world.fighters[e.fighter].pos : null;
+        const below='fighter' in e ? world.fighters[e.fighter].y+.1 : Infinity;
+        if(pos) {
+          const ground=world.floorAt(pos.x,pos.z,below);
+          if(ground>-40) for(const child of this.group.children.slice(firstChild)) child.position.y+=ground;
+        }
+      }
+    }
+  }
+
+  /** Per-frame sync against live sim state. */
+  update(world: WorldState, dt: number, elapsed: number): void {
+    this.syncProjectiles(world, dt, elapsed);
+    this.syncWalls(world, elapsed);
+    this.syncChannels(world, dt, elapsed);
+    this.syncWaves(world, dt, elapsed);
+    this.syncHazards(world, dt, elapsed);
+    this.syncCharges(world, elapsed);
+    this.syncShields(world, elapsed);
+    this.syncFrost(world, elapsed);
+    this.ageTransients(dt);
+  }
+
+  // ------------------------------------------------------------------ //
+  // projectiles
+  // ------------------------------------------------------------------ //
+
+  /**
+   * Builds the body for one projectile.
+   *
+   * Every element used to get the same three glowing shells with a tint, which
+   * made four different weapons read as one recoloured ball. The shape now
+   * comes from the ABILITY: a firebender throws darts and then a roiling
+   * palm-blast, a waterbender throws a faceted spike of ice, an earthbender
+   * lobs a tumbling boulder, an airbender throws flat crescent blades. The
+   * silhouette is the read — you should know what is coming before the colour
+   * registers.
+   *
+   * The shape is DECLARED by the ability (ProjectileSpec.body) rather than
+   * matched on its id here: every alternative loadout would otherwise have had
+   * to be added to a chain of string comparisons in the renderer to avoid
+   * coming out as a generic glowing ball.
+   */
+  private addProjectile(projectile: Projectile): void {
+    const { id, element, radius, body } = projectile;
+    const p = paletteOf(element);
+    const model = PROJECTILE_MODELS[projectile.ability];
+    const holder = model
+      ? model(radius, p, projectile)
+      : body === 'boulder'
+        ? boulderBody(radius, p)
+        : body === 'crescent'
+          ? crescentBody(radius, p)
+          : body === 'shard'
+            ? shardBody(radius, p)
+            : body === 'dart'
+              ? dartBody(radius, p)
+              : plasmaBody(radius, p);
+
+    holder.userData.bornRadius = radius;
+    holder.userData.ability = projectile.ability;
+    effectsFor(projectile.ability)?.dress?.(holder, projectile);
+    this.projectiles.set(id, holder);
+    this.group.add(holder);
+  }
+
+  private syncProjectiles(world: WorldState, dt: number, elapsed: number): void {
+    const alive = new Set<number>();
+
+    for (const p of world.projectiles) {
+      alive.add(p.id);
+      let obj = this.projectiles.get(p.id);
+      if (!obj) {
+        this.addProjectile(p);
+        obj = this.projectiles.get(p.id)!;
+      }
+
+      obj.position.set(p.pos.x, p.height, p.pos.z);
+      // Point the tail back down the flight path.
+      obj.rotation.y = Math.atan2(p.vel.x, p.vel.z) + Math.PI;
+      // A lob pitches nose-down as it falls, so the arc is legible in the air
+      // and not just in the shadow.
+      obj.rotation.x = p.gravity > 0 ? Math.atan2(-p.vy, Math.hypot(p.vel.x, p.vel.z)) : 0;
+
+      // Bodies that widen in the sim widen on screen: what you see is the
+      // hitbox, which matters for a gust that fans out as it travels.
+      const born = obj.userData.bornRadius as number | undefined;
+      if (born && p.radius > born) obj.scale.setScalar(p.radius / born);
+
+      const core = obj.getObjectByName('core');
+      const corona = obj.getObjectByName('corona');
+      const body = obj.getObjectByName('body');
+
+      const anim = obj.userData.anim as ModelAnim | undefined;
+      if (anim) {
+        // A bespoke model moves itself.
+        anim(obj, dt, elapsed, p);
+      } else if (p.body === 'boulder') {
+        // A thrown rock tumbles. The whole holder is already pitched by the
+        // arc, so the spin goes on the chunks inside it.
+        obj.children.forEach((child, i) => {
+          if (!(child instanceof THREE.Mesh)) return;
+          child.rotation.x += 0.14 + i * 0.05;
+          child.rotation.z += 0.11 + i * 0.04;
+        });
+      } else if (p.body === 'crescent') {
+        // The blade rolls around its own flight axis — a slice, not a drift.
+        [core, body, corona].forEach((child, i) => {
+          if (child) child.rotation.z = elapsed * (7 - i * 1.6) + p.id;
+        });
+      } else if (paletteOf(p.element).additive) {
+        // Flicker the shells out of phase so energy never looks like a solid.
+        if (core) core.scale.setScalar(1 + Math.sin(elapsed * 47 + p.id) * 0.16);
+        if (corona) corona.scale.setScalar(1 + Math.sin(elapsed * 31 + p.id * 2) * 0.2);
+      }
+
+      const fx = effectsFor(p.ability);
+      if (fx?.trail) fx.trail(this, p, dt);
+      for (const name of (obj.userData.spin as string[] | undefined) ?? []) {
+        const part = obj.getObjectByName(name);
+        if (part) part.rotation.z += dt * 6;
+      }
+
+      // Shed sparks along the flight path, in the element's own colour.
+      if (Math.random() < dt * 34) {
+        this.embers(p.pos.x, p.height, p.pos.z, 1, 1.4, 0.5, paletteOf(p.element).spark);
+      }
+    }
+
+    for (const [id, obj] of this.projectiles) {
+      if (alive.has(id)) continue;
+      effectsFor(obj.userData.ability as string)?.end?.(this, obj.position.x, obj.position.y, obj.position.z);
+      this.group.remove(obj);
+      disposeTree(obj);
+      this.projectiles.delete(id);
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // channels
+  // ------------------------------------------------------------------ //
+
+  /** The flame-jet stream, shown for exactly as long as it deals damage. */
+  private syncChannels(world: WorldState, dt: number, elapsed: number): void {
+    world.fighters.forEach((f, i) => {
+      // The `channel` STATE is shared by the flame cone, Tide's heal and
+      // Gale's shield — only a cone-shaped one gets a cone. Without this check,
+      // healing rendered a jet of fire out of a waterbender's hands. Resolved
+      // from what is actually being cast, since a cone can now come off the
+      // secondary (Flame Jet, Tempest) or the ultimate (Dragon's Breath).
+      const active = activeAbilityOf(f, f.activeAbility);
+      const channelling = f.state === 'channel' && active?.kind === 'channel';
+      const def = active ?? abilityOf(f, 'secondary');
+      const existing = this.cones[i];
+
+      if (!channelling) {
+        if (existing) {
+          this.group.remove(existing);
+          disposeTree(existing);
+          this.cones[i] = null;
+        }
+        return;
+      }
+
+      const range = def.range ?? 6;
+      let stream = existing;
+
+      if (!stream) {
+        stream = new THREE.Group();
+        const radius = Math.tan(def.coneHalfAngle ?? 0.35) * range;
+        const p = paletteOf(f.element);
+
+        // Nested cones of decreasing width and increasing heat.
+        const layers = [
+          { r: radius, len: range, color: p.glow, opacity: 0.2 },
+          { r: radius * 0.66, len: range * 0.86, color: p.mid, opacity: 0.24 },
+          { r: radius * 0.34, len: range * 0.66, color: p.core, opacity: 0.3 },
+        ];
+
+        layers.forEach(({ r, len, color, opacity }, layerIndex) => {
+          const geo = new THREE.ConeGeometry(r, len, 9, 1, true);
+          geo.rotateX(Math.PI / 2);
+          geo.translate(0, 0, -len / 2);
+          const mesh = new THREE.Mesh(geo, fire(color, opacity));
+          mesh.name = `layer${layerIndex}`;
+          stream!.add(mesh);
+        });
+
+        stream.add(new THREE.PointLight(p.glow, 22, 12, 2));
+        this.cones[i] = stream;
+        this.group.add(stream);
+      }
+
+      const dir = yawToDir(f.yaw);
+      stream.position.set(f.pos.x + dir.x * 0.55, f.y + 1.2, f.pos.z + dir.z * 0.55);
+      stream.rotation.set(world.mode?f.aimPitch??0:0,-f.yaw,0,'YXZ');
+
+      // Each layer pulses on its own frequency — that desync is what stops a
+      // sustained stream reading as a static cone.
+      stream.children.forEach((child, layerIndex) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        const flick =
+          Math.sin(elapsed * (38 + layerIndex * 13)) * 0.5 +
+          Math.sin(elapsed * (61 + layerIndex * 7)) * 0.5;
+        const mat = child.material as THREE.MeshBasicMaterial;
+        mat.opacity = (0.1 + layerIndex * 0.035) + flick * 0.025;
+        child.scale.set(1 + flick * 0.09, 1 + flick * 0.09, 1 + flick * 0.05);
+        child.rotation.z += dt * (0.8 + layerIndex * 1.4);
+      });
+
+      // Embers pouring off the end of the stream.
+      if (Math.random() < dt * 46) {
+        const t = 0.45 + Math.random() * 0.55;
+        this.embers(
+          f.pos.x + dir.x * range * t,
+          f.y + 1.2 + (world.mode?Math.sin(f.aimPitch??0)*range*t:0) + (Math.random() - 0.5) * 0.7,
+          f.pos.z + dir.z * range * t,
+          2,
+          2.4,
+          0.9,
+          paletteOf(f.element).spark,
+        );
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------ //
+  // ground hazards (fire pools, scorched trails)
+  // ------------------------------------------------------------------ //
+
+  /**
+   * Burning ground.
+   *
+   * Drawn at the hazard's TRUE radius and kept alive for exactly as long as the
+   * hazard damages, because this is the first thing in the game that makes a
+   * patch of floor dangerous after the attack is over — if the picture and the
+   * hitbox disagreed here, players would learn to distrust it and simply walk
+   * through fire.
+   */
+  private syncHazards(world: WorldState, dt: number, elapsed: number): void {
+    const alive = new Set<number>();
+
+    for (const h of world.hazards) {
+      alive.add(h.id);
+      let obj = this.hazards.get(h.id);
+
+      if (!obj) {
+        const p = paletteOf(h.element);
+        obj = new THREE.Group();
+
+        // The burning disc itself.
+        const discGeo = new THREE.CircleGeometry(h.radius, 22);
+        discGeo.rotateX(-Math.PI / 2);
+        const disc = new THREE.Mesh(discGeo, fire(p.glow, 0.3));
+        disc.position.y = 0.04;
+        disc.name = 'disc';
+        obj.add(disc);
+
+        // A brighter rim, so the EDGE — the thing you have to stay outside of —
+        // is the most legible part of it.
+        const rimGeo = new THREE.RingGeometry(h.radius * 0.88, h.radius, 26);
+        rimGeo.rotateX(-Math.PI / 2);
+        const rim = new THREE.Mesh(rimGeo, fire(p.mid, 0.65));
+        rim.position.y = 0.05;
+        rim.name = 'rim';
+        obj.add(rim);
+
+        // Licking tongues of flame around the patch.
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2;
+          const r = h.radius * (0.25 + Math.random() * 0.6);
+          const tongue = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.9, 5), fire(p.core, 0.5));
+          tongue.position.set(Math.cos(a) * r, 0.45, Math.sin(a) * r);
+          tongue.userData.phase = i * 1.7;
+          obj.add(tongue);
+        }
+
+        obj.add(new THREE.PointLight(p.glow, 14, h.radius * 2.4, 2));
+        obj.position.set(h.pos.x, h.y ?? 0, h.pos.z);
+        this.hazards.set(h.id, obj);
+        this.group.add(obj);
+      }
+
+      // Guttering: the whole patch breathes, and each tongue on its own phase.
+      const gutter = 0.85 + Math.sin(elapsed * 6.5 + h.id) * 0.15;
+      obj.children.forEach((child) => {
+        const phase = child.userData.phase as number | undefined;
+        if (phase !== undefined) {
+          const flick = 0.6 + Math.abs(Math.sin(elapsed * 9 + phase)) * 0.8;
+          child.scale.set(1, flick, 1);
+          child.position.y = 0.45 * flick;
+        }
+        if (child instanceof THREE.PointLight) child.intensity = 14 * gutter;
+      });
+
+      // Fades out over its last half-second, so its expiry is telegraphed
+      // rather than the fire simply vanishing under someone's feet.
+      const left = (h.expiresAt - world.tick) / 60;
+      setOpacity(obj, left < 0.5 ? Math.max(0, left / 0.5) : 1);
+
+      if (Math.random() < dt * 26) {
+        const a = Math.random() * Math.PI * 2;
+        const r = h.radius * Math.random();
+        this.embers(h.pos.x + Math.cos(a) * r, 0.3, h.pos.z + Math.sin(a) * r, 1, 2.4, 0.8, paletteOf(h.element).spark);
+      }
+    }
+
+    for (const [id, obj] of this.hazards) {
+      if (alive.has(id)) continue;
+      this.group.remove(obj);
+      disposeTree(obj);
+      this.hazards.delete(id);
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // the ridden wave (Tidal Surge)
+  // ------------------------------------------------------------------ //
+
+  /**
+   * The wall of water a surfing dash rides in on.
+   *
+   * Shown for exactly the frames the dash owns, so what you see is the thing
+   * that can hit you: the crest sits just ahead of the rider and is about as
+   * wide as the dash's contact box, which is why the ultimate can be pointed
+   * rather than threaded. Presentation only — the sim resolves an ordinary dash.
+   */
+  private syncWaves(world: WorldState, dt: number, elapsed: number): void {
+    world.fighters.forEach((f, i) => {
+      const active = activeAbilityOf(f, f.activeAbility);
+      const surfing = f.state === 'dash' && active?.surf === true;
+      const existing = this.waves[i];
+
+      if (!surfing) {
+        if (existing) {
+          this.group.remove(existing);
+          disposeTree(existing);
+          this.waves[i] = null;
+        }
+        return;
+      }
+
+      let wave = existing;
+      if (!wave) {
+        wave = waveBody(paletteOf(f.element));
+        this.waves[i] = wave;
+        this.group.add(wave);
+      }
+
+      const dir = yawToDir(f.yaw);
+      // Ahead of and under the rider: they are standing on the face of it.
+      wave.position.set(f.pos.x + dir.x * 1.1, f.y, f.pos.z + dir.z * 1.1);
+      wave.rotation.y = -f.yaw;
+
+      // Churn: the sheets breathe out of phase and the foam ring rolls, so a
+      // 0.85s ride never reads as a static prop being towed along.
+      wave.children.forEach((child, layer) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        const swell = Math.sin(elapsed * (17 + layer * 9) + layer) * 0.5 + 0.5;
+        child.scale.y = 1 + swell * 0.16;
+        child.scale.x = 1 + swell * 0.06;
+        const mat = child.material as THREE.MeshBasicMaterial;
+        mat.opacity = (0.3 + layer * 0.08) + swell * 0.1;
+      });
+
+      // Spray torn off the crest and left hanging in the wake.
+      if (Math.random() < dt * 90) {
+        const side = (Math.random() - 0.5) * 5.4;
+        const right = { x: -dir.z, z: dir.x };
+        this.embers(
+          f.pos.x + dir.x * 1.6 + right.x * side,
+          f.y + 1.4 + Math.random() * 2.2,
+          f.pos.z + dir.z * 1.6 + right.z * side,
+          2,
+          3.2,
+          0.8,
+          paletteOf(f.element).spark,
+        );
+      }
+    });
+  }
+
+  /**
+   * The ultimate's charge-up. This telegraph is a balance feature, not
+   * decoration: a 1.4s cast has to be visibly readable for the dodge to be a
+   * fair answer.
+   */
+  private syncCharges(world: WorldState, elapsed: number): void {
+    world.fighters.forEach((f, i) => {
+      const ultDef = abilityOf(f, 'ultimate');
+      const charging = f.state === 'cast' && f.activeAbility === ultDef.id;
+      const existing = this.charges[i];
+
+      if (!charging) {
+        if (existing) {
+          this.group.remove(existing);
+          disposeTree(existing);
+          this.charges[i] = null;
+        }
+        return;
+      }
+
+      let charge = existing;
+      if (!charge) {
+        charge = new THREE.Group();
+        const p = paletteOf(f.element);
+        const color = p.glow;
+
+        const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 2), fire(p.core, 1));
+        orb.name = 'orb';
+        charge.add(orb);
+
+        const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 3), fire(p.mid, 0.35));
+        halo.name = 'halo';
+        charge.add(halo);
+
+        // Two counter-rotating rings: unmistakable at a glance, which is the
+        // entire job of a telegraph.
+        [0, 1].forEach((r) => {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.035, 10, 64), fire(color, 0.8));
+          ring.name = `ring${r}`;
+          charge!.add(ring);
+        });
+
+        charge.add(new THREE.PointLight(color, 30, 14, 2));
+        this.charges[i] = charge;
+        this.group.add(charge);
+      }
+
+      const dir = yawToDir(f.yaw);
+      charge.position.set(f.pos.x + dir.x * 0.7, f.y + 1.45, f.pos.z + dir.z * 0.7);
+
+      const remaining = Math.max(0, f.stateUntil - world.tick);
+      const total = Math.max(1, ultDef.castTime * 60);
+      const progress = 1 - remaining / total;
+
+      const orb = charge.getObjectByName('orb');
+      if (orb) orb.scale.setScalar(0.5 + progress * 1.9 + Math.sin(elapsed * 55) * 0.12);
+
+      const halo = charge.getObjectByName('halo');
+      if (halo) {
+        halo.scale.setScalar(1.9 - progress * 1.0);
+        halo.rotation.set(elapsed * 3, elapsed * 4.5, 0);
+      }
+
+      // Rings tighten as the cast completes — a countdown you can read.
+      const r0 = charge.getObjectByName('ring0');
+      if (r0) {
+        r0.rotation.set(elapsed * 6, elapsed * 2.4, 0);
+        r0.scale.setScalar(1.7 - progress);
+      }
+      const r1 = charge.getObjectByName('ring1');
+      if (r1) {
+        r1.rotation.set(-elapsed * 4.5, 0, elapsed * 5.5);
+        r1.scale.setScalar(1.5 - progress * 0.85);
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------ //
+  // the edge save
+  // ------------------------------------------------------------------ //
+
+  /**
+   * The once-a-round rescue as a bender goes over the drop. Each element has
+   * its own: an earth ramp, fire jets from the hands, a gust column, a ring of
+   * water that catches and springs. Pieces that ride with the bender read
+   * their live position, so they stay glued to the flight.
+   */
+  private clutchSave(world: WorldState, id: number): void {
+    const f = world.fighters[id];
+    if (!f) return;
+    const pal = paletteOf(f.element);
+    const end = Math.sign(f.pos.z) || 1;
+    const rimZ = end * ARENA.halfLength;
+    const x0 = f.pos.x;
+    const life = f.clutch ? (f.clutch.until - f.clutch.start) / 60 : 1.1;
+    const me = () => world.fighters[id];
+
+    // Everyone gets the flash: the moment the save fires.
+    const flash = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.55, 48), fire(pal.core, 0.9));
+    flash.position.set(f.pos.x, f.y + 1, f.pos.z);
+    flash.lookAt(f.pos.x, f.y + 1, 0);
+    this.push(flash, 0.45, (obj, _dt, k) => { obj.scale.setScalar(1 + k * 6); setOpacity(obj, 1 - k); });
+
+    if (f.element === 'earth') {
+      // A stone ramp punches up out of the drop and tilts back toward the deck.
+      const ramp = new THREE.Group();
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.5, 4.2), matter(pal.mid));
+      slab.position.set(0, 0, -end * 0.4);
+      ramp.add(slab);
+      for (let i = 0; i < 5; i++) {
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.35 + Math.random() * 0.3, 0), matter(i % 2 ? pal.glow : pal.mid));
+        rock.position.set((Math.random() - 0.5) * 2.4, -0.4, (Math.random() - 0.5) * 3.6);
+        ramp.add(rock);
+      }
+      ramp.position.set(x0, -4, rimZ + end * 1.6);
+      ramp.rotation.x = end * 0.5;
+      this.push(ramp, life + 0.8, (obj, _dt, k) => {
+        const t = k * (life + 0.8);
+        // Up fast, hold while they launch, then sink back into the pit.
+        const up = Math.min(1, t / 0.22);
+        const down = Math.max(0, (t - life * 0.6) / 0.7);
+        obj.position.y = -4 + 3.6 * (1 - (1 - up) * (1 - up)) - 4 * down * down;
+        obj.rotation.x = end * (0.5 - 0.15 * Math.min(1, t / 0.4));
+      });
+      this.rubble(x0, 0.2, rimZ, 14);
+      this.embers(x0, 0.2, rimZ, 16, 4, 0.7, pal.spark);
+    } else if (f.element === 'fire') {
+      // Two jets out of the palms, thrust pointing down and back at the drop.
+      for (const sideX of [-0.55, 0.55]) {
+        const jet = new THREE.Group();
+        for (const [len, rad, col, op] of [[1.6, 0.26, pal.mid, 0.8], [1.1, 0.14, pal.core, 1]] as const) {
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(rad, len, 14, 1, true), fire(col, op));
+          cone.position.y = -len / 2;
+          cone.rotation.x = Math.PI;
+          jet.add(cone);
+        }
+        this.push(jet, life, (obj, _dt, k) => {
+          const m = me();
+          obj.position.set(m.pos.x + sideX, m.y + 1.05, m.pos.z + end * 0.15);
+          // Lean the thrust outward toward the drop as they fly home.
+          obj.rotation.x = end * (0.35 + 0.25 * Math.sin(k * Math.PI));
+          const flicker = 0.85 + Math.random() * 0.35;
+          obj.scale.set(1, flicker * (k > 0.85 ? (1 - k) / 0.15 : 1), 1);
+          if (Math.random() < 0.45) this.embers(m.pos.x + sideX, m.y + 0.2, m.pos.z + end * 0.4, 3, 2.5, 0.35, pal.spark);
+        });
+      }
+      this.embers(f.pos.x, f.y + 0.6, f.pos.z, 34, 6, 0.6, pal.spark);
+    } else if (f.element === 'air') {
+      // A gust column out of the drop: stacked spinning rings, then a trail on the climb.
+      for (let i = 0; i < 6; i++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9 + i * 0.22, 0.05, 6, 40, Math.PI * 1.5), fire(pal.glow, 0.7));
+        ring.rotation.x = -Math.PI / 2;
+        const y0 = f.y - 1 + i * 0.9;
+        this.push(ring, 0.9 + i * 0.06, (obj, dt, k) => {
+          obj.position.set(x0, y0 + k * 5, f.pos.z);
+          obj.rotation.z += dt * (9 - i);
+          obj.scale.setScalar(1 + k * 0.8);
+          setOpacity(obj, (1 - k) * 0.8);
+        });
+      }
+      const swirl = new THREE.Group();
+      for (let i = 0; i < 3; i++) {
+        const arc = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.035, 5, 30, Math.PI), fire(pal.core, 0.8));
+        arc.rotation.set(Math.PI / 2, 0, (i * Math.PI * 2) / 3);
+        arc.position.y = i * 0.6;
+        swirl.add(arc);
+      }
+      this.push(swirl, life, (obj, dt, k) => {
+        const m = me();
+        obj.position.set(m.pos.x, m.y, m.pos.z);
+        obj.rotation.y += dt * 14;
+        setOpacity(obj, k < 0.7 ? 0.8 : (1 - k) / 0.3 * 0.8);
+      });
+      this.embers(x0, f.y, f.pos.z, 24, 5, 0.7, pal.spark);
+    } else {
+      // Water: a ring catches them under the rim, sags with the weight, and springs.
+      const ring = new THREE.Group();
+      const band = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.24, 12, 48), fire(pal.mid, 0.85));
+      const inner = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.1, 8, 48), fire(pal.core, 0.95));
+      ring.add(band, inner);
+      ring.rotation.x = -Math.PI / 2;
+      const catchLen = life * 0.3;
+      this.push(ring, life * 0.3 + 0.5, (obj, _dt, k) => {
+        const t = k * (life * 0.3 + 0.5);
+        const m = me();
+        if (t < catchLen) {
+          // Glued under their feet, squashing as it takes the weight.
+          obj.position.set(m.pos.x, m.y - 0.1, m.pos.z);
+          const sq = Math.sin((t / catchLen) * Math.PI);
+          obj.scale.set(1 + sq * 0.35, 1 + sq * 0.35, 1 - sq * 0.5);
+        } else {
+          // Sprung: it snaps tight and bursts away.
+          const u = (t - catchLen) / 0.5;
+          obj.scale.setScalar(1 + u * 1.6);
+          setOpacity(obj, 1 - u);
+        }
+      });
+      this.embers(f.pos.x, f.y, f.pos.z, 30, 5, 0.7, pal.spark);
+      // A spray trail on the launch.
+      this.push(new THREE.Object3D(), life, (_obj, _dt, k) => {
+        const m = me();
+        if (k > 0.3 && Math.random() < 0.5) this.embers(m.pos.x, m.y + 0.4, m.pos.z, 3, 1.8, 0.45, pal.spark);
+      });
+    }
+  }
+
+  /** Back on the deck: a landing burst in their colours. */
+  private clutchLand(world: WorldState, id: number): void {
+    const f = world.fighters[id];
+    if (!f) return;
+    const pal = paletteOf(f.element);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 64), fire(pal.mid, 0.8));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(f.pos.x, 0.06, f.pos.z);
+    this.push(ring, 0.5, (obj, _dt, k) => { obj.scale.setScalar(1 + k * 4); setOpacity(obj, 1 - k); });
+    if (f.element === 'earth') this.rubble(f.pos.x, 0.05, f.pos.z, 10);
+    this.embers(f.pos.x, 0.3, f.pos.z, 26, 4.5, 0.6, pal.spark);
+  }
+
+  // ------------------------------------------------------------------ //
+  // transient effects
+  // ------------------------------------------------------------------ //
+
+  // push() and embers() are PUBLIC because Vfx satisfies EffectContext: the
+  // per-ability effect builders in ./effects are free functions handed this
+  // instance, and these two calls are the entire surface they are allowed.
+  push(object: THREE.Object3D, life: number, update: Transient['update']): void {
+    this.group.add(object);
+    this.transients.push({ object, age: 0, life, update });
+  }
+
+  /** Spark shower. Particles are simulated on the CPU with gravity and drag. */
+  embers(
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    speed: number,
+    life: number,
+    color = 0xffa348,
+  ): void {
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+
+    for (let i = 0; i < count; i++) {
+      positions[i * 3 + 0] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+
+      // Uniform direction on a sphere, biased slightly upward.
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const s = speed * (0.4 + Math.random() * 0.6);
+      velocities[i * 3 + 0] = Math.sin(phi) * Math.cos(theta) * s;
+      velocities[i * 3 + 1] = Math.abs(Math.cos(phi)) * s * 0.9 + 0.4;
+      velocities[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * s;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+    const points = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        size: 0.17,
+        map: getSparkTexture(),
+        color,
+        transparent: true,
+        opacity: 1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+
+    const data: SparkData = { velocities, gravity: 7, drag: 1.9 };
+    points.userData.spark = data;
+
+    this.push(points, life, (obj, dt, k) => {
+      const p = obj as THREE.Points;
+      const attr = p.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const decay = Math.exp(-data.drag * dt);
+
+      for (let i = 0; i < arr.length / 3; i++) {
+        data.velocities[i * 3 + 1] -= data.gravity * dt;
+        for (let c = 0; c < 3; c++) {
+          data.velocities[i * 3 + c] *= decay;
+          arr[i * 3 + c] += data.velocities[i * 3 + c] * dt;
+        }
+        // Skip along the floor rather than sinking through it.
+        if (arr[i * 3 + 1] < 0.04) {
+          arr[i * 3 + 1] = 0.04;
+          data.velocities[i * 3 + 1] = Math.abs(data.velocities[i * 3 + 1]) * 0.32;
+        }
+      }
+      attr.needsUpdate = true;
+      (p.material as THREE.PointsMaterial).opacity = 1 - k * k;
+    });
+  }
+
+  /** Impact: flash, expanding shockwave ring, shards and a spark shower. */
+  private impact(x: number, y: number, z: number, color: number, damage: number, element: ElementId = 'fire'): void {
+    const scale = THREE.MathUtils.clamp(0.55 + damage / 26, 0.55, 2.3);
+    const p = paletteOf(element);
+
+    const flash = new THREE.Group();
+    flash.position.set(x, y, z);
+    flash.scale.setScalar(scale);
+
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 3), fire(p.core, 1));
+    flash.add(core);
+
+    const bloom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.62, 3), fire(color, 0.55));
+    flash.add(bloom);
+
+    const light = new THREE.PointLight(color, 40, 11, 2);
+    flash.add(light);
+
+    this.push(flash, 0.34, (obj, _dt, k) => {
+      obj.scale.setScalar(scale * (1 + k * 1.5));
+      obj.traverse((child) => {
+        if (child instanceof THREE.PointLight) child.intensity = 40 * (1 - k);
+      });
+      setOpacity(obj, (1 - k) * (1 - k));
+    });
+
+    // Shockwave: a flat ring on the ground, which sells the weight of the hit.
+    const shockGeo = new THREE.RingGeometry(0.3, 0.44, 24);
+    shockGeo.rotateX(-Math.PI / 2);
+    const shock = new THREE.Mesh(shockGeo, fire(color, 0.7));
+    shock.position.set(x, 0.05, z);
+    this.push(shock, 0.42, (obj, _dt, k) => {
+      obj.scale.setScalar(scale * (1 + k * 7));
+      setOpacity(obj, (1 - k) * 0.7);
+    });
+
+    this.embers(x, y, z, Math.round(8 + damage * 0.7), 3.4 + damage * 0.06, 0.85, p.spark);
+  }
+
+  private blockSpark(x: number, y: number, z: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.06, 10, 64), fire(0xa8d4ff, 0.95));
+    ring.rotation.x = Math.PI / 2;
+    group.add(ring);
+
+    // A hexagonal plate flashing on: the "guard held" read.
+    const plate = new THREE.Mesh(new THREE.CircleGeometry(0.55, 6), fire(0x6aa8ff, 0.35));
+    group.add(plate);
+
+    this.push(group, 0.3, (obj, _dt, k) => {
+      obj.scale.setScalar(1 + k * 1.5);
+      setOpacity(obj, 1 - k);
+    });
+
+    this.embers(x, y, z, 7, 3.2, 0.5, 0xbcdcff);
+  }
+
+  /**
+   * A timed-block PARRY on a projectile: a bright guard plate snapping shut,
+   * a shockwave ring, and a shower of sparks THROWN along the deflect
+   * direction — so the eye follows the shot off to the side as it tumbles away.
+   */
+  private deflectBurst(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    element: ElementId,
+  ): void {
+    const p = paletteOf(element);
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    // The guard plate, facing back down the incoming line, flaring white.
+    const plate = new THREE.Mesh(new THREE.CircleGeometry(0.7, 6), fire(0xffffff, 0.7));
+    plate.lookAt(x - dirX, y, z - dirZ);
+    group.add(plate);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.08, 8, 22), fire(0xdfefff, 0.95));
+    rim.lookAt(x - dirX, y, z - dirZ);
+    group.add(rim);
+
+    group.add(new THREE.PointLight(0xdfefff, 34, 10, 2));
+
+    this.push(group, 0.3, (obj, _dt, k) => {
+      obj.scale.setScalar(1 + k * 1.7);
+      obj.traverse((child) => {
+        if (child instanceof THREE.PointLight) child.intensity = 34 * (1 - k);
+      });
+      setOpacity(obj, (1 - k) * (1 - k));
+    });
+
+    // Sparks flung ALONG the deflect direction: a directional streak, not a
+    // spherical puff — this is the "knocked aside" read.
+    const positions = new Float32Array(18 * 3);
+    const velocities = new Float32Array(18 * 3);
+    const rightX = -dirZ;
+    const rightZ = dirX;
+    for (let i = 0; i < 18; i++) {
+      positions[i * 3 + 0] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+      const along = 6 + Math.random() * 8;
+      const spread = (Math.random() - 0.5) * 5;
+      velocities[i * 3 + 0] = dirX * along + rightX * spread;
+      velocities[i * 3 + 1] = 1.5 + Math.random() * 3;
+      velocities[i * 3 + 2] = dirZ * along + rightZ * spread;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const points = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        size: 0.18,
+        map: getSparkTexture(),
+        color: 0xffffff,
+        transparent: true,
+        opacity: 1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.push(points, 0.5, (obj, dt, k) => {
+      const attr = (obj as THREE.Points).geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const decay = Math.exp(-2.4 * dt);
+      for (let i = 0; i < arr.length / 3; i++) {
+        velocities[i * 3 + 1] -= 7 * dt;
+        for (let c = 0; c < 3; c++) {
+          velocities[i * 3 + c] *= decay;
+          arr[i * 3 + c] += velocities[i * 3 + c] * dt;
+        }
+      }
+      attr.needsUpdate = true;
+      ((obj as THREE.Points).material as THREE.PointsMaterial).opacity = 1 - k * k;
+    });
+
+    // A brighter tint of the element to keep it feeling like the same shot.
+    this.embers(x, y, z, 6, 2.4, 0.5, p.spark);
+  }
+
+  /**
+   * A timed-block PARRY on a melee/instant hit: a hard guard-plate flash and a
+   * sharp ring. No thrown body (there is nothing to deflect), so the flash
+   * carries the whole read.
+   */
+  private parryFlash(x: number, y: number, z: number, yaw: number): void {
+    const group = new THREE.Group();
+    group.position.set(x,y,z); group.rotation.y=-yaw;
+    const core=new THREE.Mesh(new THREE.SphereGeometry(0.12,20,12),fire(0xffffff,1));group.add(core);
+    // A luminous shield rim opens toward the incoming strike, then splits into sweeping arcs.
+    for(let i=0;i<3;i++) {
+      const arc=new THREE.Mesh(new THREE.TorusGeometry(0.48+i*0.14,0.025,8,64,Math.PI*1.55),fire(i===0?0xffffff:0x66e8ff,0.8-i*0.12));
+      arc.rotation.z=i*2.1;arc.position.z=-0.2-i*0.045;arc.userData.arc=i+1;group.add(arc);
+    }
+    for(let i=0;i<8;i++) {
+      const angle=i/8*Math.PI*2;
+      const curve=new THREE.QuadraticBezierCurve3(new THREE.Vector3(Math.cos(angle)*0.22,Math.sin(angle)*0.22,-0.24),
+        new THREE.Vector3(Math.cos(angle+0.15)*0.8,Math.sin(angle+0.15)*0.8,-0.34),
+        new THREE.Vector3(Math.cos(angle+0.25)*1.15,Math.sin(angle+0.25)*1.15,-0.08));
+      group.add(new THREE.Mesh(new THREE.TubeGeometry(curve,16,0.012,5,false),fire(i%2?0xffd69a:0xb5f8ff,0.85)));
+    }
+    const light=new THREE.PointLight(0x8ceaff,36,8,2);group.add(light);
+    this.push(group,0.46,(obj,dt,k)=>{
+      const expand=1-Math.pow(1-k,3);obj.scale.setScalar(0.55+expand*1.15);
+      for(const child of obj.children) if(child.userData.arc) child.rotation.z+=dt*(child.userData.arc%2?3:-3);
+      core.scale.setScalar(Math.max(0.01,1-k*5));light.intensity=36*Math.pow(1-k,3);
+      setOpacity(obj,Math.pow(1-k,1.7));
+    });
+    const ground=new THREE.Mesh(new THREE.RingGeometry(0.5,0.54,64),fire(0x7ceaff,0.55));
+    ground.rotation.x=-Math.PI/2;ground.position.set(x,0.045,z);
+    this.push(ground,0.4,(obj,_dt,k)=>{obj.scale.setScalar(0.7+k*3);setOpacity(obj,1-k)});
+    this.embers(x,y,z,24,5.5,0.5,0xb5f8ff);
+  }
+
+  private muzzleFlash(x: number, y: number, z: number, color: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const spark = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 3), fire(FIRE_CORE, 0.9));
+    group.add(spark);
+
+    const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 3), fire(color, 0.4));
+    group.add(halo);
+
+    this.push(group, 0.16, (obj, _dt, k) => {
+      obj.scale.setScalar(0.7 + k * 1.4);
+      setOpacity(obj, 1 - k);
+    });
+  }
+
+  private puff(x: number, y: number, z: number, color: number): void {
+    const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 3), fire(color, 0.7));
+    mesh.position.set(x, y, z);
+    this.push(mesh, 0.26, (obj, _dt, k) => {
+      obj.scale.setScalar(1 + k * 2.2);
+      setOpacity(obj, (1 - k) * 0.7);
+    });
+    this.embers(x, y, z, 5, 1.8, 0.6);
+  }
+
+  /** Landing dust: a low, quick ring at the feet. */
+  private dust(x: number, z: number): void {
+    const geo = new THREE.RingGeometry(0.28, 0.44, 20);
+    geo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(geo, glow(0xbfae96, 0.35));
+    ring.position.set(x, 0.04, z);
+    this.push(ring, 0.34, (obj, _dt, k) => {
+      obj.scale.setScalar(1 + k * 3.4);
+      setOpacity(obj, (1 - k) * 0.35);
+    });
+  }
+
+  /**
+   * Forked lightning. A jagged polyline with branches reads as a discharge;
+   * a straight cylinder reads as a laser, which is the wrong weapon entirely.
+   */
+  private lightning(
+    x: number,
+    z: number,
+    y: number,
+    yaw: number,
+    range: number,
+    color: number,
+  ): void {
+    const dir = yawToDir(yaw);
+    const right = { x: -dir.z, z: dir.x };
+    const group = new THREE.Group();
+
+    const jaggedPath = (length: number, jitter: number, segments: number): THREE.Vector3[] => {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        // Pin the endpoints so the bolt starts at the hand and ends on target.
+        const wobble = i === 0 || i === segments ? 0 : jitter;
+        const side = (Math.random() - 0.5) * wobble;
+        const lift = (Math.random() - 0.5) * wobble;
+        pts.push(
+          new THREE.Vector3(
+            x + dir.x * length * t + right.x * side,
+            y + 1.3 + lift,
+            z + dir.z * length * t + right.z * side,
+          ),
+        );
+      }
+      return pts;
+    };
+
+    const addBolt = (pts: THREE.Vector3[], radius: number, c: number, opacity: number): void => {
+      const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.2);
+      const geo = new THREE.TubeGeometry(curve, pts.length * 3, radius, 5, false);
+      group.add(new THREE.Mesh(geo, fire(c, opacity)));
+    };
+
+    const main = jaggedPath(range, 0.85, 14);
+    addBolt(main, 0.4, color, 0.28); // corona
+    addBolt(main, 0.17, FIRE_MID, 0.6); // body
+    addBolt(main, 0.07, 0xffffff, 1); // white-hot core
+
+    // Branches peeling off the main channel.
+    for (let b = 0; b < 4; b++) {
+      const from = main[3 + Math.floor(Math.random() * (main.length - 6))];
+      const pts: THREE.Vector3[] = [from.clone()];
+      let p = from.clone();
+      const drift = new THREE.Vector3(
+        dir.x * 0.5 + (Math.random() - 0.5) * 1.5,
+        (Math.random() - 0.4) * 1.2,
+        dir.z * 0.5 + (Math.random() - 0.5) * 1.5,
+      );
+      for (let s = 0; s < 4; s++) {
+        p = p
+          .clone()
+          .add(drift)
+          .add(new THREE.Vector3((Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.7));
+        pts.push(p.clone());
+      }
+      addBolt(pts, 0.05, 0xdbeaff, 0.75);
+    }
+
+    const light = new THREE.PointLight(0xbcd8ff, 90, 40, 2);
+    light.position.set(x + dir.x * range * 0.3, y + 1.4, z + dir.z * range * 0.3);
+    group.add(light);
+
+    this.push(group, 0.26, (obj, _dt, k) => {
+      // Strobe rather than fade — a discharge is not a dimmer switch.
+      const flicker = k < 0.7 ? (Math.random() > 0.25 ? 1 : 0.35) : 1 - (k - 0.7) / 0.3;
+      obj.traverse((child) => {
+        if (child instanceof THREE.PointLight) child.intensity = 90 * flicker * (1 - k);
+      });
+      setOpacity(obj, flicker * (1 - k * 0.6));
+    });
+
+    this.embers(x + dir.x * range * 0.25, y + 1.3, z + dir.z * range * 0.25, 14, 5, 0.7, 0xcfe4ff);
+  }
+
+  /**
+   * The Water Whip's sweep. A curved ribbon that travels through the cone over
+   * the first third of its life, leaving the full arc glowing behind it — so
+   * the player can see exactly how wide the lash was and where it stopped.
+   *
+   * This has to be readable at a glance: the whip is instant, so the visual is
+   * the ONLY information the other player gets about what just hit them.
+   */
+  private lash(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    range: number,
+    halfAngle: number,
+    element: ElementId,
+  ): void {
+    const p = paletteOf(element);
+    const group = new THREE.Group();
+    group.position.set(x, y + 1.15, z);
+    // The sim's yaw convention: see vec.yawToDir. Ring geometry starts at +X,
+    // so rotate the swept wedge to sit centred on the facing.
+    group.rotation.y = -yaw + Math.PI / 2;
+
+    // The swept area, drawn once and faded — the "where it reached" read.
+    const sweepGeo = new THREE.RingGeometry(range * 0.28, range, 3, 14, -halfAngle, halfAngle * 2);
+    sweepGeo.rotateX(-Math.PI / 2);
+    const sweep = new THREE.Mesh(sweepGeo, fire(p.glow, 0.22));
+    sweep.name = 'sweep';
+    group.add(sweep);
+
+    // The lash itself: a narrow bright band that runs across the wedge.
+    const bandGeo = new THREE.RingGeometry(range * 0.3, range * 0.98, 3, 4, 0, halfAngle * 0.34);
+    bandGeo.rotateX(-Math.PI / 2);
+    const band = new THREE.Mesh(bandGeo, fire(p.core, 0.9));
+    band.name = 'band';
+    group.add(band);
+
+    group.add(new THREE.PointLight(p.glow, 16, range * 1.2, 2));
+
+    this.push(group, 0.3, (obj, _dt, k) => {
+      // The band travels one side of the arc to the other, then the whole
+      // wedge fades.
+      const travel = Math.min(1, k / 0.55);
+      obj.rotation.z = 0;
+      const swept = obj.getObjectByName('band');
+      if (swept) swept.rotation.y = halfAngle - travel * (halfAngle * 2 - halfAngle * 0.34);
+      obj.traverse((child) => {
+        if (child instanceof THREE.PointLight) child.intensity = 16 * (1 - k);
+      });
+      setOpacity(obj, (1 - k) * (1 - k * 0.4));
+    });
+
+    // Droplets flung off the tip of the lash.
+    const dir = yawToDir(yaw);
+    this.embers(x + dir.x * range * 0.7, y + 1.15, z + dir.z * range * 0.7, 9, 3.2, 0.55, p.spark);
+  }
+
+  /**
+   * A projectile breaking apart where it landed (Boulder Toss). The ring is
+   * drawn at the burst's TRUE radius, so what you see is what catches you.
+   */
+  private shatterBurst(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    element: ElementId,
+  ): void {
+    const p = paletteOf(element);
+
+    const ringGeo = new THREE.RingGeometry(0.7, 1.0, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(ringGeo, glow(p.mid, 0.6));
+    ring.position.set(x, 0.06, z);
+    this.push(ring, 0.36, (obj, _dt, k) => {
+      const eased = 1 - Math.pow(1 - k, 2.2);
+      obj.scale.setScalar((radius * eased) / 0.85);
+      setOpacity(obj, (1 - k) * 0.6);
+    });
+
+    this.rubble(x, Math.min(y, 1.2), z, 14);
+    this.embers(x, 0.5, z, 12, 4.5, 0.7, p.spark);
+  }
+
+  // ------------------------------------------------------------------ //
+  // earth walls
+  // ------------------------------------------------------------------ //
+
+  /**
+   * Earth Walls are persistent objects, so they are synced by id like
+   * projectiles. They rise out of the floor on spawn and crack visibly as they
+   * take damage — the player has to be able to judge whether cover will hold.
+   */
+  private syncWalls(world: WorldState, elapsed: number): void {
+    const alive = new Set<number>();
+
+    for (const o of world.obstacles) {
+      alive.add(o.id);
+      let obj = this.walls.get(o.id);
+
+      if (!obj) {
+        obj = new THREE.Group();
+        const p = paletteOf('earth');
+
+        // Three uneven slabs rather than one box: it should look torn out of
+        // the ground, not placed there.
+        for (let i = 0; i < 3; i++) {
+          const t = (i - 1) / 1;
+          const w = o.halfWidth * (0.42 - Math.abs(t) * 0.08);
+          const h = o.height * (i === 1 ? 1 : 0.82);
+          const slab = new THREE.Mesh(
+            loft(
+              [
+                { y: 0, w, d: o.thickness * 0.6 },
+                { y: h * 0.55, w: w * 0.95, d: o.thickness * 0.5 },
+                { y: h, w: w * 0.72, d: o.thickness * 0.36 },
+              ],
+              5,
+            ),
+            matter(i === 1 ? p.mid : p.glow),
+          );
+          slab.position.x = t * o.halfWidth * 0.62;
+          slab.rotation.y = (i - 1) * 0.12;
+          slab.castShadow = true;
+          slab.receiveShadow = true;
+          obj.add(slab);
+        }
+
+        obj.userData.bornAt = elapsed;
+        this.walls.set(o.id, obj);
+        this.group.add(obj);
+      }
+
+      obj.position.set(o.pos.x, o.y ?? 0, o.pos.z);
+      // The slab stands ACROSS the caster's facing, matching the sim.
+      obj.rotation.y = -o.yaw + Math.PI / 2;
+
+      // Rise out of the ground over the first 0.22s.
+      const age = elapsed - (obj.userData.bornAt as number);
+      const rise = THREE.MathUtils.clamp(age / 0.22, 0, 1);
+      // Damage state drives how far it sinks back and how dark it reads.
+      const integrity = Math.max(0, o.hp / o.maxHp);
+      obj.scale.set(1, rise * (0.45 + integrity * 0.55), 1);
+
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          const mat = child.material as THREE.MeshToonMaterial;
+          // Cracked stone glows faintly along the fracture as it fails.
+          mat.emissive?.setHex(integrity < 0.4 ? 0x3a1a08 : 0x000000);
+        }
+      });
+    }
+
+    for (const [id, obj] of this.walls) {
+      if (alive.has(id)) continue;
+      this.group.remove(obj);
+      disposeTree(obj);
+      this.walls.delete(id);
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // persistent per-fighter states
+  // ------------------------------------------------------------------ //
+
+  /** Air Shield: a faceted bubble, visible only while it is actually up. */
+  private syncShields(world: WorldState, elapsed: number): void {
+    world.fighters.forEach((f, i) => {
+      const active = f.reflecting;
+      const existing = this.shields[i];
+
+      if (!active) {
+        if (existing) {
+          this.group.remove(existing);
+          disposeTree(existing);
+          this.shields[i] = null;
+        }
+        return;
+      }
+
+      let shield = existing;
+      if (!shield) {
+        const p = paletteOf('air');
+        shield = new THREE.Group();
+
+        const bubble = new THREE.Mesh(new THREE.IcosahedronGeometry(1.25, 3), fire(p.mid, 0.16));
+        bubble.name = 'bubble';
+        shield.add(bubble);
+
+        // Orbiting rings sell it as spinning air rather than a static dome.
+        [0, 1, 2].forEach((r) => {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.03, 10, 64), fire(p.core, 0.5));
+          ring.name = `ring${r}`;
+          shield!.add(ring);
+        });
+
+        this.shields[i] = shield;
+        this.group.add(shield);
+      }
+
+      shield.position.set(f.pos.x, f.y + 1.0, f.pos.z);
+      const bubble = shield.getObjectByName('bubble');
+      if (bubble) bubble.scale.setScalar(1 + Math.sin(elapsed * 16) * 0.05);
+      shield.children.forEach((child, idx) => {
+        if (child.name.startsWith('ring')) {
+          child.rotation.set(elapsed * (2 + idx), elapsed * (1.4 + idx * 0.8), idx * 1.1);
+        }
+      });
+    });
+  }
+
+  /** Frost stacks: shards clinging to a fighter, one per stack. */
+  private syncFrost(world: WorldState, elapsed: number): void {
+    world.fighters.forEach((f, i) => {
+      const stacks = f.frostStacks;
+      const existing = this.frost[i];
+
+      if (stacks <= 0) {
+        if (existing) {
+          this.group.remove(existing);
+          disposeTree(existing);
+          this.frost[i] = null;
+        }
+        return;
+      }
+
+      let group = existing;
+      if (!group || group.children.length !== stacks) {
+        if (group) {
+          this.group.remove(group);
+          disposeTree(group);
+        }
+        const p = paletteOf('water');
+        group = new THREE.Group();
+        for (let s = 0; s < stacks; s++) {
+          const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), fire(p.core, 0.85));
+          const a = (s / Math.max(stacks, 1)) * Math.PI * 2;
+          shard.position.set(Math.cos(a) * 0.45, 0.9 + s * 0.28, Math.sin(a) * 0.45);
+          shard.scale.set(0.7, 1.6, 0.7);
+          group.add(shard);
+        }
+        this.frost[i] = group;
+        this.group.add(group);
+      }
+
+      group.position.set(f.pos.x, f.y, f.pos.z);
+      group.rotation.y = elapsed * 1.2;
+    });
+  }
+
+  // ------------------------------------------------------------------ //
+  // new one-shot effects
+  // ------------------------------------------------------------------ //
+
+  /** Two shots annihilating. Deliberately loud — it is a real event. */
+  private clash(x: number, y: number, z: number, a: ElementId, b: ElementId): void {
+    const pa = paletteOf(a);
+    const pb = paletteOf(b);
+
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const flash = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 3), fire(0xffffff, 1));
+    group.add(flash);
+
+    // One expanding shell per element, so a fire/water clash shows both.
+    [pa, pb].forEach((p, i) => {
+      const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6 + i * 0.14, 3), fire(p.glow, 0.5));
+      shell.name = `shell${i}`;
+      group.add(shell);
+    });
+
+    group.add(new THREE.PointLight(pa.glow, 46, 12, 2));
+
+    this.push(group, 0.38, (obj, _dt, k) => {
+      obj.scale.setScalar(1 + k * 2.6);
+      obj.traverse((child) => {
+        if (child instanceof THREE.PointLight) child.intensity = 46 * (1 - k);
+      });
+      setOpacity(obj, (1 - k) * (1 - k));
+    });
+
+    // A flat ring marks the plane where they met.
+    const ringGeo = new THREE.RingGeometry(0.22, 0.34, 20);
+    const ring = new THREE.Mesh(ringGeo, fire(0xffffff, 0.8));
+    ring.position.set(x, y, z);
+    ring.lookAt(0, y, 0);
+    this.push(ring, 0.3, (obj, _dt, k) => {
+      obj.scale.setScalar(1 + k * 6);
+      setOpacity(obj, 1 - k);
+    });
+
+    this.embers(x, y, z, 16, 5.5, 0.7, pa.spark);
+    this.embers(x, y, z, 16, 5.5, 0.7, pb.spark);
+  }
+
+  /**
+   * The ropes taking a body.
+   *
+   * Three rings snapping outward along the rail, plus sparks — enough to read
+   * as "the rail threw you back" from across the deck, which matters because
+   * the side boundary now behaves completely differently from the short ends.
+   * The flex scales with arrival speed, so a scuff and a slam do not look alike.
+   */
+  private railFlex(x: number, y: number, z: number, speed: number): void {
+    const weight = Math.min(1, speed / 22);
+    const group = new THREE.Group();
+    group.position.set(x, y + 1.1, z);
+    // Facing inboard, so the rings splash along the rope line rather than
+    // through the deck.
+    group.rotation.y = x > 0 ? -Math.PI / 2 : Math.PI / 2;
+
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.5 + i * 0.22, 0.05, 10, 64),
+        fire(0xffe6c2, 0.5 - i * 0.12),
+      );
+      ring.position.y = (i - 1) * 0.62;
+      ring.rotation.y = Math.PI / 2;
+      group.add(ring);
+    }
+
+    this.push(group, 0.3, (obj, _dt, k) => {
+      obj.scale.set(1 + k * (0.6 + weight * 2.4), 1 + k * 0.5, 1);
+      setOpacity(obj, (1 - k) * (0.4 + weight * 0.6));
+    });
+    this.embers(x, y + 1.1, z, Math.round(4 + weight * 14), 3 + weight * 4, 0.6, 0xffd9a0);
+  }
+
+  private reflectFlash(x: number, y: number, z: number): void {
+    const p = paletteOf('air');
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.7, 6), fire(p.mid, 0.6));
+    group.add(disc);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.06, 10, 64), fire(p.core, 0.95));
+    group.add(rim);
+
+    this.push(group, 0.28, (obj, _dt, k) => {
+      obj.scale.setScalar(0.6 + k * 1.5);
+      setOpacity(obj, 1 - k);
+    });
+    this.embers(x, y, z, 10, 4, 0.5, p.spark);
+  }
+
+  /**
+   * Ground shockwave for Seismic Slam and Quake Column. Expands to the
+   * ability's TRUE radius, so what you see is exactly what hits you.
+   */
+  private shockwave(x: number, z: number, radius: number, element: ElementId, ultimate: boolean): void {
+    const p = paletteOf(element);
+
+    const ringGeo = new THREE.RingGeometry(0.9, 1.25, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(ringGeo, glow(p.mid, 0.85));
+    ring.position.set(x, 0.06, z);
+    this.push(ring, ultimate ? 0.75 : 0.45, (obj, _dt, k) => {
+      // Ease out, so the leading edge is fast then settles at the real radius.
+      const eased = 1 - Math.pow(1 - k, 2.2);
+      obj.scale.setScalar((radius * eased) / 1.1);
+      setOpacity(obj, (1 - k) * 0.85);
+    });
+
+    // Slabs of ground heaved up around the caster.
+    const shards = ultimate ? 26 : 12;
+    for (let i = 0; i < shards; i++) {
+      const a = (i / shards) * Math.PI * 2 + Math.random() * 0.2;
+      const dist = radius * (ultimate ? 0.2 + Math.random() * 0.7 : 0.45 + Math.random() * 0.5);
+      const slab = new THREE.Mesh(
+        new THREE.ConeGeometry(0.32 + Math.random() * 0.3, 1.1 + Math.random() * 1.5, 5),
+        matter(p.mid),
+      );
+      slab.position.set(x + Math.cos(a) * dist, -0.9, z + Math.sin(a) * dist);
+      slab.rotation.set((Math.random() - 0.5) * 0.5, Math.random() * 3, (Math.random() - 0.5) * 0.5);
+      slab.castShadow = true;
+      const delay = (dist / radius) * 0.12;
+      this.push(slab, ultimate ? 1.1 : 0.7, (obj, _dt, k) => {
+        // Erupt, hang, then sink back into the floor.
+        const local = Math.max(0, (k - delay) / (1 - delay));
+        const up = local < 0.35 ? local / 0.35 : 1 - (local - 0.35) / 0.65;
+        obj.position.y = -0.9 + up * 1.5;
+      });
+    }
+
+    this.embers(x, 0.4, z, ultimate ? 40 : 16, ultimate ? 8 : 5, 0.9, p.spark);
+  }
+
+  /** Tidal Coil / Vacuum Vortex: a spiral showing which way it drags. */
+  private vortex(x: number, z: number, radius: number, element: ElementId, inward: boolean): void {
+    const p = paletteOf(element);
+    const group = new THREE.Group();
+    group.position.set(x, 0.1, z);
+
+    // Stacked rings rotating opposite ways read unmistakably as a whirl.
+    for (let i = 0; i < 5; i++) {
+      const r = radius * (0.25 + i * 0.18);
+      const ringGeo = new THREE.TorusGeometry(r, 0.09, 10, 64);
+      ringGeo.rotateX(Math.PI / 2);
+      const ring = new THREE.Mesh(ringGeo, fire(i % 2 ? p.mid : p.glow, 0.5));
+      ring.position.y = i * 0.42;
+      ring.userData.spin = (i % 2 ? 1 : -1) * (2 + i);
+      ring.userData.baseY = i * 0.42;
+      group.add(ring);
+    }
+
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.16, radius * 0.5, 3.4, 14, 1, true),
+      fire(p.core, 0.22),
+    );
+    column.position.y = 1.7;
+    group.add(column);
+
+    group.add(new THREE.PointLight(p.glow, 40, radius * 1.5, 2));
+
+    this.push(group, 0.85, (obj, dt, k) => {
+      obj.children.forEach((child) => {
+        const spin = child.userData.spin as number | undefined;
+        if (spin !== undefined) {
+          child.rotation.y += spin * dt * 2.2;
+          const baseY = child.userData.baseY as number;
+          // Rings climb for a pull, sink for a shove: the motion tells you
+          // which direction you are about to go.
+          child.position.y = baseY + (inward ? k * 1.5 : -k * 0.8);
+        }
+        if (child instanceof THREE.PointLight) child.intensity = 40 * (1 - k);
+      });
+      // A pull tightens; a shove blows outward.
+      obj.scale.setScalar(inward ? 1 - k * 0.45 : 1 + k * 0.7);
+      setOpacity(obj, (1 - k) * 0.9);
+    });
+
+    this.embers(x, 0.6, z, 30, inward ? 3 : 9, 1.0, p.spark);
+  }
+
+  /** Rock chips knocked off a wall, or the whole thing collapsing. */
+  private rubble(x: number, y: number, z: number, count: number): void {
+    const p = paletteOf('earth');
+    for (let i = 0; i < count; i++) {
+      const chunk = new THREE.Mesh(
+        new THREE.TetrahedronGeometry(0.1 + Math.random() * 0.2, 0),
+        matter(Math.random() > 0.5 ? p.mid : p.glow),
+      );
+      chunk.position.set(x + (Math.random() - 0.5) * 1.6, y + Math.random() * 1.2, z + (Math.random() - 0.5) * 0.6);
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * 4,
+        1.5 + Math.random() * 3.5,
+        (Math.random() - 0.5) * 4,
+      );
+      const spin = new THREE.Vector3(Math.random() * 8, Math.random() * 8, Math.random() * 8);
+      this.push(chunk, 0.9, (obj, dt, k) => {
+        vel.y -= 16 * dt;
+        obj.position.addScaledVector(vel, dt);
+        if (obj.position.y < 0.08) {
+          obj.position.y = 0.08;
+          vel.y = Math.abs(vel.y) * 0.3;
+          vel.x *= 0.6;
+          vel.z *= 0.6;
+        }
+        obj.rotation.x += spin.x * dt;
+        obj.rotation.y += spin.y * dt;
+        if (k > 0.7) setOpacity(obj, (1 - k) / 0.3);
+      });
+    }
+  }
+
+  /** Healing Flow: motes rising up the body. */
+  private healGlow(x: number, z: number): void {
+    const p = paletteOf('water');
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const ringGeo = new THREE.RingGeometry(0.55, 0.75, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(ringGeo, fire(p.mid, 0.7));
+    group.add(ring);
+
+    this.push(group, 0.7, (obj, _dt, k) => {
+      obj.position.y = k * 1.9;
+      obj.scale.setScalar(1 - k * 0.35);
+      setOpacity(obj, (1 - k) * 0.7);
+    });
+  }
+
+  /** The third frost stack landing: the target is locked in place. */
+  private freezeBurst(x: number, z: number): void {
+    const p = paletteOf('water');
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    // A cage of ice spikes around the victim.
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.17, 1.0 + Math.random() * 0.7, 4), fire(p.core, 0.7));
+      spike.position.set(Math.cos(a) * 0.72, 0.4, Math.sin(a) * 0.72);
+      spike.rotation.z = -Math.cos(a) * 0.3;
+      spike.rotation.x = Math.sin(a) * 0.3;
+      group.add(spike);
+    }
+
+    this.push(group, 0.6, (obj, _dt, k) => {
+      obj.scale.set(1, Math.min(1, k * 3.5), 1);
+      setOpacity(obj, 1 - k * k);
+    });
+
+    this.embers(x, 1.0, z, 18, 4, 0.7, p.spark);
+  }
+
+  private ageTransients(dt: number): void {
+    for (let i = this.transients.length - 1; i >= 0; i--) {
+      const t = this.transients[i];
+      t.age += dt;
+      const k = t.age / t.life;
+
+      if (k >= 1) {
+        this.group.remove(t.object);
+        disposeTree(t.object);
+        this.transients.splice(i, 1);
+        continue;
+      }
+
+      t.update(t.object, dt, k);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* projectile bodies — one silhouette per weapon                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The generic energy ball: white-hot core, coloured body, soft corona, tail.
+ * Now reserved for the shots that genuinely are a ball of chi — Fire's palm
+ * blast and anything without a bespoke shape — rather than being the default
+ * every element fell back to.
+ */
+const plasmaBody = (radius: number, p: ElementPalette): THREE.Group => {
+  const holder = new THREE.Group();
+
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(radius * 0.5, 3), fire(p.core, 1));
+  core.name = 'core';
+  holder.add(core);
+
+  const bodyShell = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(radius * 0.85, 3),
+    fire(p.mid, 0.75),
+  );
+  bodyShell.name = 'body';
+  holder.add(bodyShell);
+
+  const corona = new THREE.Mesh(new THREE.IcosahedronGeometry(radius * 1.5, 3), fire(p.glow, 0.3));
+  corona.name = 'corona';
+  holder.add(corona);
+
+  // Tapered tail so the shot reads as travelling, not floating.
+  const tailGeo = new THREE.ConeGeometry(radius * 0.9, radius * 5.5, 6, 1, true);
+  tailGeo.rotateX(-Math.PI / 2);
+  tailGeo.translate(0, 0, radius * 2.75);
+  const tail = new THREE.Mesh(tailGeo, fire(p.glow, 0.26));
+  tail.name = 'tail';
+  holder.add(tail);
+
+  holder.add(new THREE.PointLight(p.glow, 14, 9, 2));
+  return holder;
+};
+
+/**
+ * Fire's jab: a needle of flame, not a ball. Long, thin and travelling fast, so
+ * the two cheap chain steps look like jabs even before you count them.
+ */
+const dartBody = (radius: number, p: ElementPalette): THREE.Group => {
+  const holder = new THREE.Group();
+
+  const spike = (r: number, len: number, color: number, opacity: number, name: string): void => {
+    const geo = new THREE.ConeGeometry(r, len, 24, 8, true);
+    // Point it FORWARD (-Z is the direction of travel after the holder yaw).
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, 0, -len * 0.28);
+    const mesh = new THREE.Mesh(geo, fire(color, opacity));
+    mesh.name = name;
+    holder.add(mesh);
+  };
+
+  spike(radius * 1.35, radius * 8, p.glow, 0.22, 'corona');
+  spike(radius * 0.85, radius * 6, p.mid, 0.55, 'body');
+  spike(radius * 0.4, radius * 4.4, p.core, 1, 'core');
+
+  holder.add(new THREE.PointLight(p.glow, 9, 7, 2));
+  return holder;
+};
+
+/**
+ * Air's crescent: a flat, curved blade lying edge-on to its flight path. Reads
+ * as a slice of wind rather than a green fireball, and its flatness is honest —
+ * these things fan apart sideways, which is exactly the mechanic.
+ */
+const crescentBody = (radius: number, p: ElementPalette): THREE.Group => {
+  const holder = new THREE.Group();
+
+  const blade = (r: number, tube: number, color: number, opacity: number, name: string): void => {
+    // A partial torus: a bowed blade with its belly leading.
+    const geo = new THREE.TorusGeometry(r, tube, 10, 64, Math.PI * 0.95);
+    // Lie it flat, then face the open side backward.
+    geo.rotateX(Math.PI / 2);
+    geo.rotateY(Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, fire(color, opacity));
+    mesh.name = name;
+    holder.add(mesh);
+  };
+
+  blade(radius * 2.4, radius * 0.5, p.glow, 0.2, 'corona');
+  blade(radius * 2.1, radius * 0.3, p.mid, 0.5, 'body');
+  blade(radius * 1.9, radius * 0.14, p.core, 0.9, 'core');
+
+  holder.add(new THREE.PointLight(p.glow, 7, 6, 2));
+  return holder;
+};
+
+/** Water's ice shard: a hard faceted spike, lit rather than glowing soft. */
+const shardBody = (radius: number, p: ElementPalette): THREE.Group => {
+  const holder = new THREE.Group();
+
+  const spike = new THREE.Mesh(new THREE.OctahedronGeometry(radius, 0), fire(p.core, 0.95));
+  spike.name = 'core';
+  spike.scale.set(0.62, 0.62, 2.3);
+  holder.add(spike);
+
+  const rime = new THREE.Mesh(new THREE.OctahedronGeometry(radius * 1.35, 0), fire(p.mid, 0.3));
+  rime.name = 'body';
+  rime.scale.set(0.7, 0.7, 2.0);
+  holder.add(rime);
+
+  const mist = new THREE.Mesh(new THREE.IcosahedronGeometry(radius * 1.5, 3), fire(p.glow, 0.16));
+  mist.name = 'corona';
+  holder.add(mist);
+
+  holder.add(new THREE.PointLight(p.glow, 10, 7, 2));
+  return holder;
+};
+
+/**
+ * The ridden wave: nested curved sheets of water with a rolling foam lip.
+ *
+ * Local space points down -Z like every other directed effect here, so the
+ * caller only ever sets `rotation.y = -yaw`. The arc wraps a little past the
+ * rider on both sides — a flat wall read as a billboard being pushed along,
+ * where a curl reads as something you are inside of.
+ */
+const waveBody = (p: ElementPalette): THREE.Group => {
+  const holder = new THREE.Group();
+
+  // Three sheets from a deep, wide back swell to a bright tight face.
+  const sheets = [
+    { radius: 3.5, height: 4.2, arc: 1.75, color: p.glow, opacity: 0.3, y: 2.0 },
+    { radius: 3.0, height: 3.6, arc: 1.5, color: p.mid, opacity: 0.4, y: 1.75 },
+    { radius: 2.5, height: 2.8, arc: 1.25, color: p.core, opacity: 0.5, y: 1.4 },
+  ];
+
+  for (const s of sheets) {
+    // Cylinder theta runs from +Z, so an arc centred on PI faces -Z: forward.
+    const geo = new THREE.CylinderGeometry(
+      s.radius,
+      s.radius * 0.72,
+      s.height,
+      16,
+      1,
+      true,
+      Math.PI - s.arc / 2,
+      s.arc,
+    );
+    const mesh = new THREE.Mesh(geo, fire(s.color, s.opacity));
+    mesh.position.y = s.y;
+    holder.add(mesh);
+  }
+
+  // The foam lip, curling forward over the top of the face.
+  const lip = new THREE.Mesh(
+    new THREE.TorusGeometry(2.7, 0.34, 10, 64, 1.5),
+    fire(0xdff6ff, 0.55),
+  );
+  lip.rotation.x = Math.PI / 2;
+  lip.rotation.z = Math.PI - 0.75;
+  lip.position.y = 3.3;
+  holder.add(lip);
+
+  holder.add(new THREE.PointLight(p.glow, 26, 14, 2));
+  return holder;
+};
+
+/**
+ * Earth throws matter, not light: a lit, irregular chunk of rock with a faint
+ * dust halo. Making this glow would read as a fireball with a brown tint, which
+ * is exactly the trap the palette's `additive` flag exists to avoid.
+ */
+const boulderBody = (radius: number, p: ElementPalette): THREE.Group => {
+  const holder = new THREE.Group();
+
+  const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 0), matter(p.mid));
+  rock.name = 'core';
+  rock.castShadow = true;
+  rock.scale.set(1, 0.86, 1.12);
+  holder.add(rock);
+
+  // Chips riding along with the main mass, so the lob reads as a broken lump
+  // of ground rather than a sphere.
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const chip = new THREE.Mesh(
+      new THREE.TetrahedronGeometry(radius * (0.34 + i * 0.09), 0),
+      matter(i === 1 ? p.core : p.glow),
+    );
+    chip.position.set(Math.cos(a) * radius * 0.8, Math.sin(a) * radius * 0.55, radius * 0.3);
+    holder.add(chip);
+  }
+
+  const dust = new THREE.Mesh(new THREE.IcosahedronGeometry(radius * 1.45, 3), glow(p.glow, 0.14));
+  dust.name = 'corona';
+  holder.add(dust);
+
+  return holder;
+};
+
+const baseOpacity = new WeakMap<THREE.Material, number>();
+
+const setOpacity = (root: THREE.Object3D, opacity: number): void => {
+  root.traverse((obj) => {
+    const mat = (obj as THREE.Mesh).material as THREE.Material | undefined;
+    if (!mat || Array.isArray(mat)) return;
+    mat.transparent = true;
+    if (!baseOpacity.has(mat)) baseOpacity.set(mat, mat.opacity);
+    mat.opacity = baseOpacity.get(mat)! * opacity;
+  });
+};
+
+const disposeTree = (root: THREE.Object3D): void => {
+  root.traverse((obj) => {
+    const withGeo = obj as THREE.Mesh;
+    if (withGeo.geometry) withGeo.geometry.dispose();
+    const mat = withGeo.material;
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+    else if (mat) mat.dispose();
+  });
+};

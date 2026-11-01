@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,700;0,800;1,900&family=Lilita+One&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; background: transparent; overflow: hidden; }
+  .stage { position: absolute; inset: 0; display: grid; place-items: center; }
+  .slam { font: 330px/1 'Lilita One', sans-serif; letter-spacing: 6px; transform: rotate(-4deg); color: var(--c);
+    -webkit-text-stroke: 10px #0b0f1c; paint-order: stroke fill;
+    text-shadow: 0 14px 0 #0b0f1c, 0 0 60px var(--g), 0 0 140px var(--g); }
+  .tag { position: absolute; top: 690px; font: italic 900 54px/1 'Barlow Condensed', sans-serif; letter-spacing: 10px;
+    color: #fff; transform: rotate(-4deg); text-shadow: 0 4px 0 #0b0f1c, 0 0 24px rgba(0,0,0,.8); }
+  .end { flex-direction: column; text-align: center; }
+  .logo { font: 250px/0.86 'Lilita One', sans-serif; color: #ffb44a; -webkit-text-stroke: 12px #0b0f1c; paint-order: stroke fill;
+    text-shadow: 0 16px 0 #0b0f1c, 0 0 90px rgba(255,140,40,.55); }
+  .logo .b { color: #fff; font-size: 172px; letter-spacing: 14px; }
+  .sub { margin-top: 46px; font: 800 50px/1 'Barlow Condensed', sans-serif; letter-spacing: 12px; color: #e8ecf8; text-transform: uppercase;
+    text-shadow: 0 3px 0 #0b0f1c, 0 0 20px rgba(0,0,0,.9); }
+  .sub b { color: #ffb44a; }
+  .vig { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(4,6,14,.35) 0%, rgba(4,6,14,.9) 75%); }
+</style>
+</head>
+<body>
+<script>
+  const k = location.hash.slice(1) || 'fire';
+  const EL = { fire: ['#ff6a2a', 'rgba(255,90,20,.7)', 'FIRE'], water: ['#45b4ff', 'rgba(40,150,255,.7)', 'WATER'],
+    earth: ['#9fd45a', 'rgba(120,200,60,.6)', 'EARTH'], air: ['#eef4ff', 'rgba(190,220,255,.7)', 'AIR'] };
+  if (EL[k]) {
+    const [c, g, word] = EL[k];
+    document.body.innerHTML = `<div class="stage" style="--c:${c};--g:${g}"><div class="slam">${word}</div></div>`;
+  } else if (k === 'end' || k === 'endbg' || k === 'endfire') {
+    document.body.innerHTML = (k !== 'end' ? '<div class="vig"></div>' : '') +
+      `<div class="stage"><div class="end" style="display:flex;align-items:center">
+        <div class="logo">CHI<br><span class="b">LEAGUE</span></div>
+        <div class="sub">${k === 'endfire' ? 'Pick a side of the flame. <b>Bring the heat.</b>' : 'Build the worst team in the land. <b>Make them legends.</b>'}</div></div></div>`;
+  } else if (k === 'firevfire') {
+    document.body.innerHTML = `<div class="stage" style="--c:#ff6a2a;--g:rgba(255,90,20,.7)"><div class="slam" style="font-size:220px">FIRE vs FIRE</div></div>`;
+  } else if (k === 'laststand') {
+    document.body.innerHTML = `<div class="stage" style="--c:#ffd23a;--g:rgba(255,190,40,.7)"><div class="slam" style="font-size:250px">1 vs 3</div></div>`;
+  }
+  document.fonts.ready.then(() => document.body.setAttribute('data-ready', '1'));
+</script>
+</body>
+</html>

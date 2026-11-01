@@ -1,0 +1,307 @@
+{
+  "segments": [
+    {
+      "clip": "_test_intro",
+      "at": 0,
+      "dur": 4,
+      "fadeIn": 1,
+      "game": 0.5,
+      "vo": 0
+    },
+    {
+      "clip": "mudpit2",
+      "at": 0.2,
+      "dur": 3.4,
+      "hold": 2.3,
+      "holdGray": true,
+      "game": 0.8,
+      "vo": 0
+    },
+    {
+      "still": "ui/team.png",
+      "dur": 3.6,
+      "zoom": [
+        1,
+        1.14
+      ],
+      "focus": [
+        0.48,
+        0.85
+      ]
+    },
+    {
+      "clip": "mudpit2",
+      "at": 2.6,
+      "dur": 1.2,
+      "game": 0.8,
+      "vo": 0
+    },
+    {
+      "still": "ui/home.png",
+      "dur": 0.85,
+      "zoom": [
+        1.1,
+        1.18
+      ],
+      "focus": [
+        0.56,
+        0.3
+      ]
+    },
+    {
+      "still": "ui/train.png",
+      "dur": 0.85,
+      "zoom": [
+        1.04,
+        1.1
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "still": "ui/tactics.png",
+      "dur": 1.7,
+      "zoom": [
+        1.02,
+        1.12
+      ],
+      "focus": [
+        0.45,
+        0.55
+      ]
+    },
+    {
+      "clip": "_test_ult",
+      "at": 2.8,
+      "dur": 2.8,
+      "game": 0.8,
+      "vo": 0
+    },
+    {
+      "clip": "_test_intro",
+      "at": 4,
+      "dur": 2,
+      "game": 0.4,
+      "vo": 0
+    },
+    {
+      "clip": "_test_ult",
+      "at": 5.4,
+      "dur": 2,
+      "game": 1,
+      "vo": 0
+    },
+    {
+      "clip": "grand_brawl",
+      "at": 7.2,
+      "dur": 2,
+      "game": 1,
+      "vo": 0
+    },
+    {
+      "clip": "_test_ult",
+      "at": 0.6,
+      "dur": 1.8,
+      "game": 1,
+      "vo": 0
+    },
+    {
+      "clip": "grand_brawl",
+      "at": 9.2,
+      "dur": 2.4,
+      "game": 1,
+      "vo": 0
+    },
+    {
+      "clip": "clutch_laststand",
+      "at": 0.3,
+      "dur": 10.55,
+      "game": 1.1,
+      "vo": 0
+    },
+    {
+      "clip": "element_clash",
+      "at": 1.2,
+      "dur": 3,
+      "game": 1,
+      "vo": 0
+    },
+    {
+      "clip": "element_clash",
+      "at": 14.6,
+      "dur": 3.2,
+      "game": 1,
+      "vo": 0
+    },
+    {
+      "clip": "mudpit2",
+      "at": 0,
+      "dur": 2.3,
+      "game": 0.6,
+      "vo": 0
+    },
+    {
+      "clip": "grand_brawl",
+      "at": 0,
+      "dur": 2,
+      "game": 0.6,
+      "vo": 0
+    },
+    {
+      "clip": "element_clash",
+      "at": 0,
+      "dur": 10.35,
+      "hold": 8.75,
+      "game": 0.5,
+      "vo": 0
+    }
+  ],
+  "cards": [
+    {
+      "card": "fire",
+      "at": 20.45,
+      "dur": 1.1,
+      "scale": 0.8
+    },
+    {
+      "card": "water",
+      "at": 22.45,
+      "dur": 1.1,
+      "scale": 0.8
+    },
+    {
+      "card": "earth",
+      "at": 24.45,
+      "dur": 1,
+      "scale": 0.8
+    },
+    {
+      "card": "air",
+      "at": 26.25,
+      "dur": 1.1,
+      "scale": 0.8
+    },
+    {
+      "card": "laststand",
+      "at": 30.8,
+      "dur": 1,
+      "scale": 0.7,
+      "y": 230
+    },
+    {
+      "card": "endbg",
+      "at": 51.4,
+      "dur": 8.6
+    }
+  ],
+  "narration": [
+    {
+      "take": "L1_t1",
+      "at": 0.8
+    },
+    {
+      "take": "L2_t1",
+      "at": 5.35
+    },
+    {
+      "take": "L3_t1",
+      "at": 7.55
+    },
+    {
+      "take": "L4_t1",
+      "at": 12.3
+    },
+    {
+      "take": "L5_t1",
+      "at": 15.75
+    },
+    {
+      "take": "L6_t1",
+      "at": 45.4
+    },
+    {
+      "take": "L7_t1",
+      "at": 52.4
+    }
+  ],
+  "sfx": [
+    {
+      "file": "record_scratch",
+      "at": 5,
+      "gain": 1.1
+    },
+    {
+      "file": "vo:ready",
+      "at": 18.4,
+      "gain": 1.2
+    },
+    {
+      "file": "vo:bend",
+      "at": 19.85,
+      "gain": 1.3
+    },
+    {
+      "file": "title_slam",
+      "at": 20.35,
+      "gain": 0.9
+    },
+    {
+      "file": "vo:unbelievable",
+      "at": 27,
+      "gain": 1.2
+    },
+    {
+      "file": "vo:sit_1v3",
+      "at": 30.95,
+      "gain": 1.2
+    },
+    {
+      "file": "vo:here_comes",
+      "at": 34.55,
+      "gain": 1.2
+    },
+    {
+      "file": "vo:oh_my",
+      "at": 37.4,
+      "gain": 1.2
+    },
+    {
+      "file": "vo:clash",
+      "at": 39.45,
+      "gain": 1.2
+    },
+    {
+      "file": "vo:damn",
+      "at": 43.5,
+      "gain": 1.2
+    },
+    {
+      "file": "crowd_roar",
+      "at": 44.8,
+      "gain": 0.8
+    },
+    {
+      "file": "title_slam",
+      "at": 51.4,
+      "gain": 0.7
+    },
+    {
+      "file": "vo:cabbage",
+      "at": 55.6,
+      "gain": 1.2
+    },
+    {
+      "file": "cabbage_splat",
+      "at": 58,
+      "gain": 1.1
+    }
+  ],
+  "music": {
+    "from": 5.6,
+    "volume": "if(lt(t,20.4),0.7,if(between(t,28.6,39.2),0.55,1))",
+    "fadeIn": 1.5,
+    "fadeOut": 2
+  }
+}

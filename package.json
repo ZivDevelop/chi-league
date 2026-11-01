@@ -1,0 +1,24 @@
+{
+  "name": "chi-league",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "balance": "tsx tools/balance.ts",
+    "check:league": "tsx tools/teams-check.ts && tsx tools/season-check.ts && tsx tools/contracts-check.ts && tsx tools/market-check.ts && tsx tools/squad-check.ts && tsx tools/board-check.ts && tsx tools/history-check.ts"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "@types/three": "^0.180.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}
