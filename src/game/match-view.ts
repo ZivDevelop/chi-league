@@ -24,7 +24,6 @@ import { LEAGUE_MATCH, SPLASH_DEPTH, territory, zoneLine } from '@/sim/zones';
 import type { LeagueMatch, PepTalk, TeamCall } from '@/league/match';
 import type { PreviewCard } from '@/league/preview';
 import { LAST_STAND, PEP_TALKS } from '@/league/match';
-import { AVATAR } from '@/data/avatar';
 import type { Bender, Tactics, Team, TeamColors } from '@/league/types';
 import { benderOvr } from '@/league/ratings';
 import { esc, h, modal, toast } from '@/ui/dom';
@@ -223,6 +222,7 @@ export class MatchView implements FrameOwner {
     this.humanSeat = opts.net ? (opts.net.seat >= 0 ? opts.net.seat : undefined) : opts.mode === 'play' ? opts.match.options.humanSeat : undefined;
     // Dev only: lets a test compare two tabs of one online match.
     if (import.meta.env.DEV && opts.net) (window as unknown as { chiNet: unknown }).chiNet = { tick: () => this.netTick, pred: () => this.predTick, hash: () => worldHash(this.world), view: this };
+    if (import.meta.env.DEV) (window as unknown as { chiView: unknown }).chiView = this;
     this.camMode = 'director';
     this.director = new Director(this.world, opts.mine);
 
@@ -526,11 +526,10 @@ export class MatchView implements FrameOwner {
   private buildPlayerHud(root: HTMLElement): void {
     this.els.cross = h('div.crosshair');
     this.els.tray = h('div.tray');
-    this.els.you = h('div.you-bars', null, h('div.hb', null, (this.els.yh = h('i'))), h('div.cb', null, (this.els.yc = h('i'))), h('div.ub', null, (this.els.yu = h('i'))), h('div.sb', { title: 'Spirit: full, press V to go Avatar (once a match)' }, (this.els.ys = h('i'))));
+    this.els.you = h('div.you-bars', null, h('div.hb', null, (this.els.yh = h('i'))), h('div.cb', null, (this.els.yc = h('i'))), h('div.ub', null, (this.els.yu = h('i'))));
     this.els.clutchCue = h('div.clutch-cue', null, h('b', null, 'SHIFT'), ' SAVE!');
-    this.els.avatarCue = h('div.avatar-cue');
     this.els.saveChip = h('div.save-chip', { title: 'Edge save: Shift as you go over the edge. Once a round.' });
-    root.append(this.els.cross, this.els.you, this.els.tray, this.els.clutchCue, this.els.avatarCue, this.els.saveChip);
+    root.append(this.els.cross, this.els.you, this.els.tray, this.els.clutchCue, this.els.saveChip);
     this.buildTray();
   }
 
@@ -659,35 +658,7 @@ export class MatchView implements FrameOwner {
       const beat = Math.ceil(st.left);
       if (st.left > 0 && beat <= 3 && beat !== this.lastBeat[i]) { this.lastBeat[i] = beat; this.engine.sfx.heartbeat(); }
     });
-    if (this.world.fighters.some((f) => f.stance !== undefined)) surging = true;
     if (surging !== this.surgeMusic) { this.surgeMusic = surging; this.engine.sfx.setSurge(surging); }
-  }
-
-  private flashHud(cls: string): void {
-    this.hud.classList.remove(cls);
-    void this.hud.offsetWidth;
-    this.hud.classList.add(cls);
-  }
-
-  /** The Avatar State on the broadcast: the rise, the shove, every turn of the cycle. */
-  private presentAvatar(seat: number, phase: 'start' | 'burst' | 'stance' | 'end', elapsed: number, kick: (amount: number) => void): void {
-    const f = this.world.fighters[seat];
-    const sfx = this.engine.sfx;
-    if (phase === 'stance') { if (f.stance) sfx.avatarTurn(f.stance); return; }
-    if (phase === 'burst') { sfx.avatarBurst(); kick(0.35); this.engine.stage.cheer(1); return; }
-    if (phase === 'end') return;
-    const ours = (f.team ?? 0) === this.opts.mine;
-    const who = short(this.match.benders[seat]).toUpperCase();
-    const mine = seat === this.humanSeat;
-    this.banner(mine ? 'AVATAR STATE' : `${who}: AVATAR STATE`, ours ? 'good' : 'bad',
-      mine ? `${AVATAR.seconds}s · every cast turns the cycle · all four lights + full ultimate: Q = Four Nations` : ours ? 'All four elements · cover them!' : 'All four elements · knock them out of it!');
-    sfx.avatarRise();
-    announcer.say([...this.elVo(seat), 'unstoppable'], 3);
-    this.engine.stage.cheer(1.3);
-    this.flashHud('avatar-flash');
-    // Slow-mo only offline: in lockstep the clocks must not drift between machines' screens.
-    if (!this.opts.net) this.slowMo(elapsed, 0.8, 0.3);
-    if (this.broadcasting) this.director.cue('ultimate', seat, seat, elapsed);
   }
 
   private banner(text: string, tone: 'good' | 'bad' | '' = '', small = ''): void {
@@ -1023,7 +994,7 @@ export class MatchView implements FrameOwner {
     this.humanSeat = undefined;
     this.started = true;
     this.paused = false;
-    this.els.cross?.remove(); this.els.tray?.remove(); this.els.you?.remove(); this.els.saveChip?.remove(); this.els.clutchCue?.remove(); this.els.avatarCue?.remove();
+    this.els.cross?.remove(); this.els.tray?.remove(); this.els.you?.remove(); this.els.saveChip?.remove(); this.els.clutchCue?.remove();
     this.engine.camera.camera.fov = 48;
     this.engine.camera.camera.updateProjectionMatrix();
     this.buildRows();
@@ -1652,11 +1623,14 @@ export class MatchView implements FrameOwner {
     const w = this.world;
     const r = w.round;
     const secs = Math.max(0, Math.ceil(r.clock / TICK_RATE));
-    this.els.clock.textContent = r.phase === 'fight' || r.phase === 'roundOver' ? String(secs) : r.phase === 'matchOver' ? 'FT' : '—';
-    this.els.clock.classList.toggle('low', r.phase === 'fight' && secs <= 10);
+    const ot = !!r.overtime && r.phase === 'fight';
+    this.els.clock.textContent = ot ? `OT ${secs}` : r.phase === 'fight' || r.phase === 'roundOver' ? String(secs) : r.phase === 'matchOver' ? 'FT' : '—';
+    this.els.clock.classList.toggle('low', r.phase === 'fight' && secs <= 10 && !ot);
+    this.els.clock.classList.toggle('ot', ot);
+    if (!ot) this.hud.classList.remove('overtime');
     if (r.phase === 'fight' && secs === 10 && this.calledTen !== r.number) { this.calledTen = r.number; announcer.say(['ten'], 2); }
     if (r.phase === 'fight' && secs > 12 && !this.paused) this.closeBattleFiller();
-    this.els.round.textContent = r.phase === 'matchOver' ? 'FULL TIME' : this.hud.classList.contains('final-round') ? 'FINAL ROUND' : `ROUND ${r.number}`;
+    this.els.round.textContent = r.phase === 'matchOver' ? 'FULL TIME' : ot ? 'SUDDEN DEATH' : this.hud.classList.contains('final-round') ? 'FINAL ROUND' : `ROUND ${r.number}`;
     const wins = r.teamWins ?? [0, 0];
     const pip = (n: number) => [0, 1, 2].map((k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
     const p0 = pip(wins[0]); const p1 = pip(wins[1]);
@@ -1714,30 +1688,10 @@ export class MatchView implements FrameOwner {
       this.els.saveChip.classList.toggle('used', !!f.clutchUsed);
       // Over the edge with the save in hand: tell them, loudly, now.
       this.els.clutchCue.classList.toggle('on', f.falling && !f.clutch && !f.clutchUsed && f.state !== 'down' && f.y > SPLASH_DEPTH && w.round.phase === 'fight');
-      // Spirit, then the surge clock while it lasts; the cue says which key does what right now.
-      const av = this.match.avatarOf(human);
-      this.els.you.classList.toggle('has-spirit', !!av && !av.used);
-      this.els.you.classList.toggle('avatar-on', !!av?.active);
-      if (av) {
-        this.els.ys.style.transform = `scaleX(${av.active ? av.left / av.total : av.used ? 0 : av.spirit})`;
-        this.els.ys.parentElement!.classList.toggle('full', av.ready);
-        const cue = av.ready ? 'V|AVATAR STATE' : av.combo && f.ult >= FIGHTER.maxUlt && w.round.phase === 'fight' ? 'Q|FOUR NATIONS' : '';
-        if (this.els.avatarCue.dataset.cue !== cue) {
-          this.els.avatarCue.dataset.cue = cue;
-          const [k, label] = cue.split('|');
-          this.els.avatarCue.replaceChildren(...(cue ? [h('b', null, k), ` ${label}`] : []));
-        }
-        this.els.avatarCue.classList.toggle('on', !!cue);
-        this.els.avatarCue.classList.toggle('combo', cue.startsWith('Q'));
-      }
       for (const slot of ABILITY_SLOTS) {
         const el = this.els.tray.querySelector<HTMLElement>(`[data-slot="${slot}"]`);
         if (!el) continue;
         const def = abilityOf(f, slot);
-        // In the Avatar State the moves change with the cycle.
-        const nm = el.querySelector<HTMLElement>('.nm');
-        if (nm && nm.textContent !== def.name) nm.textContent = def.name;
-        el.dataset.el = f.stance ?? '';
         const cd = el.querySelector<HTMLElement>('.cd')!;
         if (slot === 'ultimate') {
           const charged = f.ult >= FIGHTER.maxUlt;
@@ -1813,28 +1767,6 @@ export class MatchView implements FrameOwner {
           }
           break;
         }
-        case 'avatar':
-          this.presentAvatar(e.fighter, e.phase, elapsed, kick);
-          break;
-        case 'comboStage': {
-          // Each stage lands harder than the last; the air finisher gets the flash.
-          sfx.impact(e.element, 0.8 + e.stage * 0.25);
-          kick(0.08 + e.stage * 0.06);
-          if (e.stage === 3) {
-            stage.cheer(1.2);
-            this.flashHud('avatar-flash');
-            if (!this.opts.net) this.slowMo(elapsed, 0.5, 0.35);
-          }
-          break;
-        }
-        case 'avatarBroken': {
-          const ours = (w.fighters[e.fighter].team ?? 0) === mine;
-          const who = short(this.match.benders[e.fighter]).toUpperCase();
-          this.banner(e.fighter === human ? 'YOUR CYCLE IS BROKEN' : `${who}'S CYCLE IS BROKEN`, ours ? 'bad' : 'good',
-            'Rung out as the Avatar · spent for the rest of the match');
-          stage.cheer(1.3);
-          break;
-        }
         case 'block':
           sfx.block(); kick(0.02);
           if (Math.random() < 0.12) announcer.say(['block'], 1);
@@ -1887,6 +1819,17 @@ export class MatchView implements FrameOwner {
             : [...this.elVo(e.fighter), this.oneOf('out', 'out', 'out2', 'out3')];
           if (battered && Math.random() < 0.4) call.unshift(this.oneOf('holy', 'oh_my'));
           announcer.say(call, 3);
+          break;
+        }
+        case 'overtime': {
+          // The bell, and nobody can split them: sudden death.
+          this.banner('SUDDEN DEATH', 'good', 'Next team to take ground wins the round');
+          announcer.say([this.oneOf('oh_my', 'holy'), 'close5'], 4);
+          stage.cheer(1.5);
+          sfx.standSurge();
+          kick(0.2);
+          this.hud.classList.add('overtime');
+          if (!this.opts.net) this.slowMo(elapsed, 0.8, 0.4);
           break;
         }
         case 'clutch': {
@@ -2054,7 +1997,7 @@ export class MatchView implements FrameOwner {
     const wins = this.world.round.teamWins ?? [0, 0];
     if (wins[0] === 2 && wins[1] === 2) return 'DECIDER';
     if (wins[this.opts.mine] === 2) return 'Win this and it is over';
-    if (wins[1 - this.opts.mine] === 2) return 'Must win';
+    if (wins[1 - this.opts.mine] === 2) return 'Must win · backs to the wall: ultimates charged';
     return 'Best of five · first to three';
   }
 

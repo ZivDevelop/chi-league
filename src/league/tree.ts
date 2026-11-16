@@ -32,7 +32,7 @@ export const NODES: TreeNode[] = [
   { id: 's2', branch: 'spirit', name: 'Quick Study', icon: '⚡', cost: 2, desc: 'Basic techniques cost no training points.' },
   { id: 's3', branch: 'spirit', name: 'Chi Flow', icon: '🌊', cost: 2, desc: '+3 chi for every starter.' },
   { id: 's4', branch: 'spirit', name: 'Master Scrolls', icon: '🐉', cost: 3, desc: 'Ultimates cost 1 training point and half the coins.' },
-  { id: 's5', branch: 'spirit', name: 'Spirit of the Four', icon: '✨', cost: 4, desc: '+3 power for every starter.' },
+  { id: 's5', branch: 'spirit', name: 'Grand Master', icon: '✨', cost: 4, desc: '+3 power for every starter.' },
 ];
 export const NODE: Record<NodeId, TreeNode> = Object.fromEntries(NODES.map((n) => [n.id, n])) as Record<NodeId, TreeNode>;
 export const branchNodes = (b: BranchId): TreeNode[] => NODES.filter((n) => n.branch === b);

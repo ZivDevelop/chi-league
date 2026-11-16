@@ -15,7 +15,7 @@ export const controlsCard = (): HTMLElement =>
         h('div.cc-row', null, key('W', 'Forward')),
         h('div.cc-row', null, key('A', 'Left'), key('S', 'Back'), key('D', 'Right'))),
       h('div.cc-list', null,
-        key('Q', 'Ultimate'), key('E', 'Utility move'), key('V', 'Avatar State'),
+        key('Q', 'Ultimate'), key('E', 'Utility move'),
         key('Space', 'Jump', '.wide'), key('Shift', 'Dodge', '.wide'), key('Ctrl', 'Block', '.wide'),
         key('Esc', 'Pause', '.wide'))),
     h('div.cc-mouse', null,

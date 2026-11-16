@@ -208,31 +208,6 @@ export interface Fighter {
   /** League: sitting this round out (a one-on-one decider). Out of play and off the deck. */
   benched?: boolean;
 
-  /**
-   * AVATAR STATE (league, see sim/avatar.ts and data/avatar.ts). `spirit` is
-   * the meter, 0..100, carried between rounds. While `avatarUntil` is ahead
-   * of the clock the bender is in the state: `stance` is the element they
-   * bend right now and `harmony` which elements they have cast in it.
-   */
-  spirit?: number;
-  avatarUntil?: number;
-  /** The levitating windup at the start of the state, through this tick. */
-  avatarEntryUntil?: number;
-  /** Once a match. */
-  avatarUsed?: boolean;
-  stance?: ElementId;
-  harmony?: number;
-  /** The element of the cast in flight, fixed when it began. */
-  castElement?: ElementId;
-  /** The comedown after the state, through this tick. */
-  exhaustedUntil?: number;
-  /** Rung out in the state: spent for the rest of the match. */
-  avatarBroken?: boolean;
-  /** Four Nations in progress: the charge, then the stages down a locked line. */
-  avatarCombo?: { phase: 'charge' | 'fire'; yaw: number; stage: number };
-  /** Set by the league each tick while a Last Stand surge is live; the two never stack. */
-  lastStand?: boolean;
-
   blocking: boolean;
   /** Movement multiplier from slows/roots; 1 = unimpeded. */
   moveScale: number;
@@ -357,6 +332,11 @@ export interface RoundState {
   deciderPick?: (number | null)[];
   /** League decider: the duel ring is up, and nobody leaves its circle. */
   ring?: boolean;
+  /**
+   * League sudden death: set when the clock ran out on a close round. Holds the
+   * ground each team had taken when it began; the first team to add to it wins.
+   */
+  overtime?: [number, number] | null;
 }
 
 /** Fire-and-forget signals for the renderer and audio. Cleared every step. */
@@ -477,13 +457,10 @@ export type SimEvent =
    * rather than interpolate, or they visibly slide across the arena.
    */
   | { type: 'respawn' }
+  /** League: the clock ran out on a close round. Sudden death: the next team to gain ground wins. */
+  | { type: 'overtime' }
+  /** League: a knocked-out bender is back on the deck mid-round (zone three), earned by a Last Stand knockout. */
   | { type: 'roundStart'; number: number; clash?: ElementId | null; duel?: boolean }
-  /** Avatar State: the windup began (start), the stance moved on (stance), it ran out or was traded for the combo (end). */
-  | { type: 'avatar'; fighter: FighterId; phase: 'start' | 'burst' | 'stance' | 'end'; stance?: ElementId }
-  /** Rung out in the Avatar State: the cycle is broken for the rest of the match. */
-  | { type: 'avatarBroken'; fighter: FighterId }
-  /** One stage of Four Nations went off. */
-  | { type: 'comboStage'; fighter: FighterId; stage: number; element: ElementId; pos: Vec2; yaw: number }
   | { type: 'roundEnd'; winner: FighterId | null }
   | { type: 'matchEnd'; winner: FighterId | null };
 
@@ -502,8 +479,6 @@ export interface WorldState {
   rng: RngState;
   /** Ticks of global freeze remaining — the impact "crunch". */
   hitstop: number;
-  /** League: the Avatar State is in play this match. */
-  avatar?: boolean;
   nextProjectileId: number;
   nextObstacleId: number;
   nextHazardId: number;

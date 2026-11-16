@@ -43,6 +43,27 @@ export const LEAGUE_MATCH = {
   roundSeconds: 45,
 } as const;
 
+/**
+ * SUDDEN DEATH. A round that runs out of clock with the sides level on
+ * benders and within a zone of each other on ground is not settled on the
+ * judges' cards: it goes to overtime, and the next team to take ground (a zone
+ * push or a knockout) wins it. Everything hits harder as overtime runs on (see
+ * league/match.ts); if nobody breaks it, health decides as before.
+ */
+export const OVERTIME = { enabled: true, seconds: 20, territoryGap: 1 };
+
+/** Is the round close enough at the bell to go to sudden death? */
+export const closeAtBell = (world: WorldState): boolean => {
+  if (!OVERTIME.enabled || world.round.ring) return false;
+  if (standing(world, 0) !== standing(world, 1)) return false;
+  return Math.abs(territory(world, 0) - territory(world, 1)) <= OVERTIME.territoryGap;
+};
+
+/** 0..1 through overtime, 0 when there is none. */
+export const overtimeProgress = (world: WorldState): number =>
+  world.round.overtime ? 1 - world.round.clock / ticks(OVERTIME.seconds) : 0;
+
+/**
 /** +1 for the team that lives on +Z, -1 for the team on -Z. */
 export const sideOf = (f: Fighter): number => ((f.team ?? 0) === 0 ? -1 : 1);
 
@@ -235,8 +256,23 @@ export const updateLeagueRound = (world: WorldState): void => {
         endRound(world, a === 0 && b === 0 ? null : a === 0 ? 1 : 0);
         return;
       }
+      if (r.overtime) {
+        // Sudden death: the first side to take ground takes the round.
+        const gain = [territory(world, 0) - r.overtime[0], territory(world, 1) - r.overtime[1]];
+        if (gain[0] !== gain[1] && Math.max(gain[0], gain[1]) > 0) { endRound(world, gain[0] > gain[1] ? 0 : 1); return; }
+        // Ground given back (a bender back in) or traded evenly resets the line.
+        if (gain[0] || gain[1]) r.overtime = [territory(world, 0), territory(world, 1)];
+      }
       r.clock -= 1;
-      if (r.clock <= 0) endRound(world, decideOnTime(world));
+      if (r.clock <= 0) {
+        if (!r.overtime && closeAtBell(world)) {
+          r.overtime = [territory(world, 0), territory(world, 1)];
+          r.clock = ticks(OVERTIME.seconds);
+          world.events.push({ type: 'overtime' });
+          return;
+        }
+        endRound(world, decideOnTime(world));
+      }
       return;
     }
 
@@ -276,6 +312,7 @@ const endRound = (world: WorldState, winner: number | null): void => {
   const r = world.round;
   r.phase = 'roundOver';
   r.lastWinner = winner;
+  r.overtime = null;
   r.phaseUntil = world.tick + ticks(MATCH.roundOverSeconds);
   if (winner !== null) {
     r.teamWins![winner] += 1;

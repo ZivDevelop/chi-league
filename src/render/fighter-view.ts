@@ -32,7 +32,6 @@ import {
   type Pose,
 } from './poses';
 import { buildRig, type Rig } from './rig';
-import { AvatarAura } from './avatar-aura';
 
 /** Flash target. Reused rather than allocated per frame per material. */
 const WHITE = new THREE.Color(0xffffff);
@@ -59,8 +58,6 @@ export class FighterView {
   standSpent = false;
   /** The surge's countdown: a gold arc around the rings that drains to red. */
   private readonly standTimer: THREE.Mesh;
-  /** Orbs, mandala, pips and the lift of the Avatar State. */
-  private readonly avatar: AvatarAura;
   private readonly shadow: THREE.Mesh;
   private readonly trail: THREE.Mesh;
   private readonly dodgeAura: DodgeAura;
@@ -131,8 +128,6 @@ export class FighterView {
     this.standTimer.position.y = 0.06;
     this.standTimer.visible = false;
     this.group.add(this.standTimer);
-    this.avatar = new AvatarAura(this.rig.neck);
-    this.group.add(this.avatar.group);
 
     // Blob shadow: grounds the fighter far better than the shadow map alone at
     // this camera distance, and it is the main cue for jump height.
@@ -299,13 +294,6 @@ export class FighterView {
       const pulse = 1 + Math.sin(elapsed * 9) * 0.12;
       this.standRing.scale.setScalar(pulse);
       this.standRing.rotation.y = elapsed * 1.5;
-    }
-    // The Avatar floats (render only), and the comedown after it greys the aura.
-    const lift = this.avatar.update(fighter, this.renderTick, dt, elapsed);
-    this.rig.root.position.y = lift;
-    this.shadow.scale.setScalar(1 - Math.min(0.4, lift * 0.5));
-    if (fighter.exhaustedUntil !== undefined && world.tick < fighter.exhaustedUntil && fighter.stance === undefined) {
-      (this.aura.material as THREE.MeshBasicMaterial).color.setHex(0x8a8f99);
     }
   }
 

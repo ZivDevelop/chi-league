@@ -233,7 +233,7 @@ export interface MatchReport {
   awayRounds: number;
   winner: 'home' | 'away';
   mvp?: string;
-  box: { bender: string; damage: number; taken?: number; knockouts: number; pushes: number; parries: number; ringOuts?: number; stands?: number; avatars?: number }[];
+  box: { bender: string; damage: number; taken?: number; knockouts: number; pushes: number; parries: number; ringOuts?: number; stands?: number }[];
   played: 'live' | 'watched' | 'sim';
   highlights: string[];
 }
@@ -391,7 +391,6 @@ export const recordPlayerMatch = (c: Career, fixture: Fixture, report: MatchRepo
       b.career.stands = (b.career.stands ?? 0) + stands;
       news(c, `${display(b)} won a round ALONE against ${c.teams[home ? fixture.away : fixture.home].name}. The Gazette is calling it the Last Stand of the season.`, 'good', 'club', 'LAST STAND HERO');
     }
-    if (line?.avatars) b.career.avatars = (b.career.avatars ?? 0) + line.avatars;
     const xp = Math.round(25 + (won ? 20 : 0) + (mvp ? 25 : 0) + (line ? line.knockouts * 8 + line.pushes * 3 : 0) + stands * 15);
     rewards.push({ kind: 'xp', label: `${display(b)}${mvp ? ' — MVP!' : ''}`, amount: xp, bender: b.id, good: true });
     growBender(c, b, xp, rewards);

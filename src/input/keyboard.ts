@@ -154,7 +154,7 @@ export class PlayerInput {
       // Space would otherwise scroll the page or re-trigger the focused button.
       if (this.locked && e.code === 'Space') e.preventDefault();
       if (this.locked) {
-        const action: Record<string, number> = { KeyT: BUTTON.technique, KeyV: BUTTON.speak | BUTTON.avatar, KeyC: BUTTON.crouch, KeyF: BUTTON.interact, KeyE: BUTTON.utility, KeyQ: BUTTON.ultimate, Space: BUTTON.jump, ShiftLeft: BUTTON.dodge, ShiftRight: BUTTON.dodge };
+        const action: Record<string, number> = { KeyT: BUTTON.technique, KeyV: BUTTON.speak, KeyC: BUTTON.crouch, KeyF: BUTTON.interact, KeyE: BUTTON.utility, KeyQ: BUTTON.ultimate, Space: BUTTON.jump, ShiftLeft: BUTTON.dodge, ShiftRight: BUTTON.dodge };
         this.pressLatch |= action[e.code] ?? 0;
       }
       this.keys.add(e.code);
@@ -199,7 +199,7 @@ export class PlayerInput {
     if (k.has('KeyF')) buttons |= BUTTON.interact;
     if (k.has('KeyR')) buttons |= BUTTON.sprint;
     if (k.has('KeyT')) buttons |= BUTTON.technique;
-    if (k.has('KeyV')) buttons |= BUTTON.speak | BUTTON.avatar;
+    if (k.has('KeyV')) buttons |= BUTTON.speak;
     cmd.buttons = buttons;
 
     return cmd;

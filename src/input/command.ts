@@ -16,7 +16,6 @@ export const BUTTON = {
   sprint: 1 << 9,
   technique: 1 << 10,
   speak: 1 << 11,
-  avatar: 1 << 12,
 } as const;
 
 export type ButtonName = keyof typeof BUTTON;

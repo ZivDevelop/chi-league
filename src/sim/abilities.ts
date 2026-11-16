@@ -5,8 +5,7 @@ import {
   ABILITY_SLOTS,
   abilityOf,
   chainStepOf,
-  ownAbilityById,
-  castElement,
+  abilityById,
   studioStepOf,
   getKit,
   type AbilityDef,
@@ -23,7 +22,6 @@ import type { Fighter, WorldState } from './types';
 import { TICK_DT, TICK_RATE, ticks } from './types';
 import { yawToDir } from './vec';
 import { requested, consume } from './input-buffer';
-import { onAvatarCast } from './avatar';
 
 const SLOT_BUTTON: Record<AbilitySlot, number> = {
   primary: BUTTON.primary,
@@ -59,7 +57,7 @@ export const updateAbilities = (
   // past a stagger, a K.O. or any other way the guard ends.
   f.reflecting = false;
 
-  const combo=f.activeAbility?ownAbilityById(f,f.activeAbility):undefined;
+  const combo=f.activeAbility?abilityById(f.element,f.activeAbility):undefined;
   if(combo?.studioSequence && (f.studioReleased??0)>=0 && ['cast','active','channel','dash','recovery'].includes(f.state)) {
     const sequence=combo.studioSequence,elapsed=(world.tick-f.castStartedAt)/60,next=f.studioReleased??0;
     if(next>0 && f.activeOutcome==='parried'){f.studioReleased=-1;return;}
@@ -122,7 +120,6 @@ export const updateAbilities = (
 
 const toIdle = (f: Fighter): void => {
   f.airDashing = false;
-  f.castElement = undefined;
   f.state = 'idle';
   f.activeAbility = null;
   f.abilityFired = false;
@@ -226,9 +223,6 @@ const beginCast = (world: WorldState, f: Fighter, def: AbilityDef, step = 0): vo
   f.abilityFired = false;
   f.activeHitTargets = [];
   world.events.push({ type: 'cast', fighter: f.id, ability: def.id });
-  // The cast keeps the element it began in, even once the Avatar's stance moves on.
-  f.castElement = def.element ?? f.stance ?? f.element;
-  if (f.stance) onAvatarCast(world, f, def);
 };
 
 /** The moment a cast's windup completes. */
@@ -238,8 +232,6 @@ const fire = (world: WorldState, f: Fighter, opponent: Fighter, cmd?: InputComma
     toIdle(f);
     return;
   }
-  // A Four Nations stage bends its own element, whatever the caster's is.
-  if (def.element) f.castElement = def.element;
 
   // The empty template is silent on purpose. A 'release' would flash the
   // caster's hand, and "no built-in behavior" has to mean none at all or the
@@ -266,7 +258,7 @@ const fire = (world: WorldState, f: Fighter, opponent: Fighter, cmd?: InputComma
       f.activeOutcome = 'whiff';
       world.events.push({ type: 'arc', ability: def.id, fighter: f.id,
         from: { ...f.pos }, height: f.y, yaw: f.yaw, range: def.range ?? 6,
-        halfAngle: def.coneHalfAngle ?? 0.9, element: castElement(f) });
+        halfAngle: def.coneHalfAngle ?? 0.9, element: f.element });
       return;
 
     case 'wall':
@@ -316,9 +308,7 @@ export const findActive = (f: Fighter): AbilityDef | null => {
     // comes out is the one whose cost was paid.
     if (def.id === f.activeAbility) return chainStepOf(studioStepOf(f,def), f.chainStep);
   }
-  // An Avatar's cast from an earlier stance: no longer on a button, still in flight.
-  const other = ownAbilityById(f, f.activeAbility);
-  return other ? chainStepOf(studioStepOf(f, other), f.chainStep) : null;
+  return null;
 };
 
 /**
@@ -369,7 +359,7 @@ const resolveArc = (
     dirX: dx / len,
     dirZ: dz / len,
     pos: { x: opponent.pos.x, z: opponent.pos.z },
-    element: castElement(f),
+    element: f.element,
     status: def.status,
     hitstop: def.combat.hitstop,
   });
@@ -390,7 +380,7 @@ const resolveHitscan = (
     height: f.y,
     yaw: f.yaw,
     range,
-    element: castElement(f),
+    element: f.element,
   });
 
   const beamHeight=(t:Fighter)=>f.y+1.3+(world.mode?Math.tan(f.aimPitch??0)*Math.hypot(t.pos.x-f.pos.x,t.pos.z-f.pos.z):0);
@@ -418,7 +408,7 @@ const resolveHitscan = (
     dirX: dir.x,
     dirZ: dir.z,
     pos: impact,
-    element: castElement(f),
+    element: f.element,
     status: def.status,
     hitstop: def.combat.hitstop,
   });
@@ -441,7 +431,7 @@ const resolveAoe = (
     ability: def.id,
     pos: { x: f.pos.x, z: f.pos.z },
     radius,
-    element: castElement(f),
+    element: f.element,
     ultimate: def.ultCost !== undefined,
   });
 
@@ -462,7 +452,7 @@ const resolveAoe = (
     dirX: dx / len,
     dirZ: dz / len,
     pos: { x: opponent.pos.x, z: opponent.pos.z },
-    element: castElement(f),
+    element: f.element,
     status: def.status,
     hitstop: def.combat.hitstop,
   });
@@ -480,7 +470,7 @@ const resolveVortex = (world: WorldState, f: Fighter, opponent: Fighter, def: Ab
     ability: def.id,
     pos: { x: f.pos.x, z: f.pos.z },
     radius,
-    element: castElement(f),
+    element: f.element,
     inward: pull > 0,
   });
 
@@ -499,7 +489,7 @@ const resolveVortex = (world: WorldState, f: Fighter, opponent: Fighter, def: Ab
     dirX: dx / len,
     dirZ: dz / len,
     pos: { x: opponent.pos.x, z: opponent.pos.z },
-    element: castElement(f),
+    element: f.element,
     status: def.status,
     hitstop: def.combat.hitstop,
   });
@@ -525,7 +515,7 @@ const updateSustained = (
     return;
   }
 
-  const automaticCombo=!!ownAbilityById(f,def.id)?.studioSequence;
+  const automaticCombo=!!abilityById(f.element,def.id)?.studioSequence;
   const releasedButton = !automaticCombo && !held(cmd, SLOT_BUTTON[def.slot]);
   const outOfChi = f.chi <= 0;
   const expired = world.tick >= f.stateUntil;
@@ -591,7 +581,7 @@ const updateSustained = (
             dirX: dx / len,
             dirZ: dz / len,
             pos: { x: opponent.pos.x, z: opponent.pos.z },
-            element: castElement(f),
+            element: f.element,
             status: def.status,
             hitstop: def.combat.hitstop,
           });
@@ -620,7 +610,7 @@ export function resolveActiveContacts(world: WorldState, f: Fighter): void {
       const len = Math.hypot(dx, dz) || 1;
       result = applyDamage(world, { attacker: f, target: opponent,
         damage: def.damage, poiseDamage: def.poiseDamage, knockback: def.knockback,
-        dirX: dx / len, dirZ: dz / len, pos: { ...opponent.pos }, element: castElement(f),
+        dirX: dx / len, dirZ: dz / len, pos: { ...opponent.pos }, element: f.element,
         status: def.status, hitstop: def.combat.hitstop });
     }
     if (result && result !== 'evaded') {
@@ -673,7 +663,7 @@ export function resolveStudioHits(world: WorldState, f: Fighter): void {
   if (!f.activeAbility || !STUDIO_LIVE.includes(f.state)) return;
   // The boxes live on the PARENT definition: one timeline spans every beat, so
   // findActive (which resolves to the current beat) is the wrong lookup here.
-  const owner = ownAbilityById(f, f.activeAbility);
+  const owner = abilityById(f.element, f.activeAbility);
   const boxes = owner?.studioHits;
   if (!boxes?.length) return;
 

@@ -2,11 +2,9 @@
  * The first-run tutorial: the player learns every move of each element on a
  * training dummy before founding a club. A bare 1v1 duel world, not a LeagueMatch: no rounds,
  * zones or broadcast, just the real sim, effects and shoulder camera, so every
- * hit feels the way it will in a match. The last stage is the Avatar State:
- * go Avatar, turn the cycle through all four elements, then Four Nations.
+ * hit feels the way it will in a match.
  */
 import { FIGHTER } from '@/data/arena';
-import { AVATAR } from '@/data/avatar';
 import type { Appearance } from '@/data/appearance';
 import { ABILITY_SLOTS, SLOT_KEYS, abilityOf, type AbilityDef, type AbilitySlot, type ElementId } from '@/data/elements';
 import { emptyCommand, type InputCommand } from '@/input/command';
@@ -26,23 +24,12 @@ export interface TutorialOptions {
   onFinish(): void;
 }
 
-const STAGES: { element: ElementId; line: string; avatar?: boolean }[] = [
+const STAGES: { element: ElementId; line: string }[] = [
   { element: 'fire', line: 'Fast and fierce. Jabs, bolts and a burn that keeps on hurting.' },
   { element: 'water', line: 'Flowing whips and freezing splashes that slow them down.' },
   { element: 'earth', line: 'Heavy rocks and walls. Slow to swing, brutal when it lands.' },
   { element: 'air', line: 'Quick gusts that shove them around. Push them off the edge!' },
-  { element: 'air', avatar: true, line: 'Fighting fills your Spirit. Once a match, a full meter lets you bend all four elements.' },
 ];
-/** The Avatar stage's three lessons: go Avatar, light all four, then the combo. */
-const AVATAR_LESSONS = [
-  { key: 'V', title: 'Avatar State', role: 'Once a match', goal: 1,
-    blurb: `Your Spirit is full. For ${AVATAR.seconds} seconds you bend every element, in turn.`, ask: 'Press V to go Avatar' },
-  { key: 'Any', title: 'Turn the Cycle', role: 'Fire, air, water, earth', goal: 4,
-    blurb: 'Every move you cast turns you to the next element. Each one lights a pip over your head.', ask: 'Cast moves to light all four pips' },
-  { key: 'Q', title: 'Four Nations', role: 'The Avatar ultimate', goal: 1,
-    blurb: 'All four lit and a full ultimate: earth pins, water slows, fire burns, air throws. It ends the state.', ask: 'Press Q and land it on the dummy' },
-];
-const popcount = (n: number): number => (n & 1) + ((n >> 1) & 1) + ((n >> 2) & 1) + ((n >> 3) & 1);
 /** Hits (or uses, for moves that don't hurt) each move asks for. */
 const GOAL: Record<AbilitySlot, number> = { primary: 2, secondary: 1, utility: 1, ultimate: 1 };
 const SLOT_ROLE: Record<AbilitySlot, string> = { primary: 'Main attack', secondary: 'Second attack', utility: 'Special move', ultimate: 'Ultimate' };
@@ -144,7 +131,6 @@ export class TutorialView implements FrameOwner {
     const f = createFighter(PLAYER, element);
     resetForRound(f, this.world.tick);
     this.world.fighters[PLAYER] = f;
-    this.world.avatar = !!STAGES[this.stage].avatar;
     this.views[PLAYER] = this.makeView(PLAYER);
     this.engine.input.setYaw(f.yaw);
     this.rigYaw = f.yaw;
@@ -161,15 +147,14 @@ export class TutorialView implements FrameOwner {
     this.progress = 0;
     this.tries = 0;
     this.advancing = false;
-    if (this.lesson >= (this.avatarStage() ? AVATAR_LESSONS.length : ABILITY_SLOTS.length)) { this.nextStage(); return; }
+    if (this.lesson >= ABILITY_SLOTS.length) { this.nextStage(); return; }
     // Every move starts with the dummy back on its spot, not wherever the last one threw it.
     this.resetDummy();
-    const slot = this.avatarStage() ? (this.lesson === 2 ? 'ultimate' : null) : this.slot();
+    const slot = this.slot();
     this.tray.querySelectorAll<HTMLElement>('.slot').forEach((el) => el.classList.toggle('tut-focus', el.dataset.slot === slot));
     this.drawCard();
   }
 
-  private avatarStage(): boolean { return !!STAGES[this.stage]?.avatar; }
   private slot(): AbilitySlot { return ABILITY_SLOTS[this.lesson]; }
   private move(): AbilityDef { return abilityOf(this.world.fighters[PLAYER], this.slot()); }
   /** Heals, walls and shields can't be proven on a dummy's health bar: using them is enough. */
@@ -177,18 +162,6 @@ export class TutorialView implements FrameOwner {
 
   private drawCard(): void {
     const { element, line } = STAGES[this.stage];
-    if (this.avatarStage()) {
-      const l = AVATAR_LESSONS[this.lesson];
-      this.card.replaceChildren(
-        h('div.tut-step', null, `🌀 Avatar State · stage ${this.stage + 1}/${STAGES.length} · step ${this.lesson + 1}/${AVATAR_LESSONS.length}`),
-        ...(this.lesson === 0 ? [h('p.tut-el', null, line)] : []),
-        h('div.tut-title', null, h('span.tut-key', null, l.key), ` ${l.title}`),
-        h('div.tut-role', null, l.role),
-        h('p', null, l.blurb),
-        h('p.tut-goal', null, this.advancing ? 'Nice!' : l.ask),
-        h('div.tut-pips', null, ...Array.from({ length: l.goal }, (_, i) => h(`i${i < this.progress ? '.on' : ''}`))));
-      return;
-    }
     const slot = this.slot();
     const def = this.move();
     const key = keyOf(slot);
@@ -216,7 +189,7 @@ export class TutorialView implements FrameOwner {
     ui.fanfare();
     this.gate = h('div.hint.tut-gate', null,
       h('div.tut-title', null, '🏆 You\'re ready!'),
-      h('p', null, 'You have tried every move of all four elements, and the Avatar State. In a real match you lead a team of three, and the AI plays whoever you don\'t.'),
+      h('p', null, 'You have tried every move of all four elements. In a real match you lead a team of three, and the AI plays whoever you don\'t.'),
       h('button.btn.primary.big', { onclick: (e: Event) => { e.stopPropagation(); this.finish(); } }, 'Now found your club →'));
     this.hud.append(this.gate);
   }
@@ -279,7 +252,6 @@ export class TutorialView implements FrameOwner {
         me.chi = me.chiCap ?? FIGHTER.maxChi;
         me.ult = FIGHTER.maxUlt;
         w.fighters[DUMMY].hp = FIGHTER.maxHp;
-        this.drillAvatar();
         step(w, [this.sample(), emptyCommand()]);
         engine.vfx.consume(w, w.events, (id) => this.views[id].emissionPoint(w, w.fighters[id]));
         this.present(w.events);
@@ -298,18 +270,6 @@ export class TutorialView implements FrameOwner {
     });
     engine.vfx.update(w, dt, elapsed);
     this.updateTray();
-  }
-
-  /** The Avatar drill: a full meter on demand, and another go if the clock runs out mid-lesson. */
-  private drillAvatar(): void {
-    if (!this.avatarStage() || this.advancing) return;
-    const me = this.world.fighters[PLAYER];
-    if (this.lesson === 0) { me.spirit = AVATAR.maxSpirit; me.avatarUsed = false; me.exhaustedUntil = undefined; return; }
-    if (me.stance === undefined) {
-      // Ran out before the step was done: straight back to pressing V.
-      this.lesson = -1;
-      this.nextLesson();
-    }
   }
 
   /** The dummy never stays down and nobody stays in the water: the drill just carries on. */
@@ -350,21 +310,6 @@ export class TutorialView implements FrameOwner {
     const sfx = this.engine.sfx;
     const w = this.world;
     for (const e of events) {
-      if (this.avatarStage() && e.type === 'avatar' && e.fighter === PLAYER) {
-        if (e.phase === 'start') { sfx.avatarRise(); if (this.lesson === 0) this.count(); }
-        else if (e.phase === 'burst') sfx.avatarBurst();
-        else if (e.phase === 'stance' && e.stance) {
-          sfx.avatarTurn(e.stance);
-          if (this.lesson === 1 && !this.advancing) {
-            this.progress = popcount(w.fighters[PLAYER].harmony ?? 0);
-            if (this.progress >= 4) this.count(true); else { ui.soft(); this.drawCard(); }
-          }
-        }
-      }
-      if (this.avatarStage() && e.type === 'comboStage' && e.fighter === PLAYER) {
-        sfx.impact(e.element, 0.8 + e.stage * 0.25);
-        this.engine.camera.addShake(0.08 + e.stage * 0.06);
-      }
       if (e.type === 'cast' && e.fighter === PLAYER) this.cast(e.ability);
       if (e.type === 'release' || e.type === 'arc') {
         const f = w.fighters[e.fighter];
@@ -389,7 +334,6 @@ export class TutorialView implements FrameOwner {
   }
 
   private cast(ability: string): void {
-    if (this.avatarStage()) return;
     const f = this.world.fighters[PLAYER];
     this.lastSlot = ABILITY_SLOTS.find((s) => abilityOf(f, s).id === ability) ?? null;
     this.lastCastAt = this.world.tick;
@@ -400,16 +344,13 @@ export class TutorialView implements FrameOwner {
 
   /** A hit only counts for the move being taught, from its latest cast. */
   private landed(): void {
-    // Four Nations counts once any of its stages lands on the dummy.
-    if (this.avatarStage()) { if (this.lesson === 2 && !this.advancing && this.world.fighters[PLAYER].avatarCombo) this.count(); return; }
     if (this.advancing || this.lastSlot !== this.slot() || this.world.tick - this.lastCastAt > ticks(4)) return;
     this.count();
   }
 
   private count(all = false): void {
-    const goal = this.avatarStage() ? AVATAR_LESSONS[this.lesson].goal : GOAL[this.slot()];
-    this.progress = all ? goal : this.progress + 1;
-    if (this.progress >= goal) {
+    this.progress = all ? GOAL[this.slot()] : this.progress + 1;
+    if (this.progress >= GOAL[this.slot()]) {
       this.advancing = true;
       ui.good();
       this.timer = window.setTimeout(() => { if (!this.disposed) this.nextLesson(); }, 1300);
@@ -422,11 +363,7 @@ export class TutorialView implements FrameOwner {
     for (const slot of ABILITY_SLOTS) {
       const el = this.tray.querySelector<HTMLElement>(`[data-slot="${slot}"]`);
       if (!el) continue;
-      const def = abilityOf(f, slot);
-      const left = slot === 'ultimate' ? 0 : Math.max(0, (f.cooldowns[def.id] ?? 0) - this.world.tick);
-      const nm = el.querySelector<HTMLElement>('.nm');
-      if (nm && nm.textContent !== def.name) nm.textContent = def.name;
-      el.dataset.el = f.stance ?? '';
+      const left = slot === 'ultimate' ? 0 : Math.max(0, (f.cooldowns[abilityOf(f, slot).id] ?? 0) - this.world.tick);
       el.classList.toggle('charged', slot === 'ultimate');
       el.classList.toggle('ready', left === 0);
     }

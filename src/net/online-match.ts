@@ -37,7 +37,6 @@ export const buildOnlineMatch = (start: MatchStart): OnlineMatch => {
     away: { team: teams[1], lineup: lineups[1] },
     seed: start.seed,
     humanSeats,
-    avatar: true,
   });
   return { match, teams };
 };
@@ -54,11 +53,6 @@ export const worldHash = (w: WorldState): number => {
     mix(Math.round(f.pos.z * 1000));
     mix(Math.round(f.hp * 100));
     mix(Math.round(f.chi * 100));
-    mix(Math.round((f.spirit ?? 0) * 100));
-    mix(f.avatarUntil ?? -1);
-    mix(f.harmony ?? 0);
-    mix(f.stance ? f.stance.charCodeAt(0) : 0);
-    mix(f.avatarCombo ? f.avatarCombo.stage + 1 : 0);
   }
   return h;
 };

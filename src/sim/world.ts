@@ -34,7 +34,6 @@ import type { Fighter, WorldState } from './types';
 import { TICK_DT, ticks } from './types';
 import { hostile } from './context';
 import { LEAGUE_MATCH, clampToRing, enforceZones, offRing, tryClutch, updateClutch, updateLeagueRound } from './zones';
-import { afterAvatarStep, updateAvatar } from './avatar';
 
 export interface WorldOptions {
   elements: [ElementId, ElementId];
@@ -165,7 +164,6 @@ export const step = (world: WorldState, inputs: InputCommand[]): void => {
     if (f.grounded) f.lastGroundedAt = world.tick;
 
     applyAim(f, inputs[i] ?? NEUTRAL);
-    if (live && world.avatar) updateAvatar(world, f, cmd);
 
     if (live && world.mode === 'league') tryClutch(world, f, cmd);
     if (live) {
@@ -205,7 +203,6 @@ export const step = (world: WorldState, inputs: InputCommand[]): void => {
     // A save in flight when the whistle goes still finishes: nobody hangs in mid-air.
     else for (const f of all) if (f.clutch) updateClutch(world, f);
     updateLeagueRound(world);
-    if (world.avatar) afterAvatarStep(world);
   } else {
     updateRound(world);
   }

@@ -1,5 +1,4 @@
 import { hostile } from './context';
-import { AVATAR } from '@/data/avatar';
 import { FIGHTER, IMPACT, LEAGUE, hitWeight } from '@/data/arena';
 import { BURN, FROST, getKit, type ElementId, type StatusSpec } from '@/data/elements';
 import type { Fighter, WorldState } from './types';
@@ -254,7 +253,6 @@ export const applyDamage = (world: WorldState, input: DamageInput): DamageResult
   const push =
     input.knockback * (attacker.powerScale ?? 1) * (world.mode === 'league' ? LEAGUE.knockbackScale * vulnerabilityOf(target) * (target.stability ?? 1) : 1) *
     (armored ? .12 : 1) *
-    (target.stance !== undefined ? AVATAR.knockbackTaken : 1) *
     FIGHTER.knockbackScale *
     (blocked ? 0.3 : 1) *
     (target.grounded ? FIGHTER.groundKnockbackScale : 1);
