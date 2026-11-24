@@ -9,7 +9,11 @@ export const OUTFITS = {
   mystic: { name: 'Mystic', description: 'Woven hood · layered robes · stitched hems' },
 } as const;
 export type Outfit = keyof typeof OUTFITS;
-export interface Appearance { outfit: Outfit; skin: string; armor: string; cloth: string; trim: string; crest: boolean }
+export interface Appearance {
+  outfit: Outfit; skin: string; armor: string; cloth: string; trim: string; crest: boolean;
+  /** Skinned characters: hair colour, portrait hair style (league Look.style) and face seed. */
+  hair?: string; style?: number; face?: number;
+}
 export const defaultAppearance = (): Appearance => ({ outfit: 'sentinel', skin: `#${PALETTE.skin.toString(16).padStart(6,'0')}`, armor: '#244b58', cloth: '#eee0bd', trim: '#b99a61', crest: true });
 export function normalizeAppearance(value: unknown): Appearance {
   const result = defaultAppearance();

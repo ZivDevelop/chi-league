@@ -102,6 +102,9 @@ export const appearanceFor = (b: Bender, colors: TeamColors): Appearance => ({
   cloth: colors.trim,
   trim: colors.secondary,
   crest: true,
+  hair: b.look.hair,
+  style: b.look.style,
+  face: b.look.face,
 });
 
 const rgb = (hex: string): [number, number, number] => { const n = hexNum(hex); return [n >> 16, (n >> 8) & 255, n & 255]; };

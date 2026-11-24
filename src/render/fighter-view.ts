@@ -32,6 +32,9 @@ import {
   type Pose,
 } from './poses';
 import { buildRig, type Rig } from './rig';
+import { requestSkinnedAssets, skinnedEnabled, skinnedReady, SkinnedBody } from './skinned-body';
+
+const hex = (value: string | undefined, fallback: number): number => (value && /^#[0-9a-f]{6}$/i.test(value) ? Number.parseInt(value.slice(1), 16) : fallback);
 
 /** Flash target. Reused rather than allocated per frame per material. */
 const WHITE = new THREE.Color(0xffffff);
@@ -86,14 +89,23 @@ export class FighterView {
   private readonly baseColors = new Map<THREE.Material, THREE.Color>();
   /** The dud/star look over the head (league/flair.ts), riding the neck. */
   private flair: FlairMesh | null = null;
+  /** The skinned character, once its assets have loaded. The procedural rig keeps running underneath as its driver. */
+  private skin: SkinnedBody | null = null;
+  private readonly appearance?: Appearance;
+  private readonly hipsRest = new THREE.Vector3();
+  private flinchForward = 0;
+  private flinchSide = 0;
 
   constructor(fighter: Fighter, appearance?: Appearance, accent?: number) {
     const kit = getKit(fighter.element);
     this.kitColor = kit.color;
+    this.appearance = appearance;
+    requestSkinnedAssets();
     // Costume carries the ELEMENT, the sash carries the SEAT. In a mirror match
     // the two fighters still have to be told apart at a glance.
     this.rig = buildRig(accent ?? TEAM_COLORS[fighter.id === 0 ? 0 : 1], kit.colorDim, kit.color, appearance);
     this.group.add(this.rig.root);
+    this.hipsRest.copy(this.rig.hips.position);
     this.dodgeAura = new DodgeAura(fighter.element);
     this.group.add(this.dodgeAura.group);
 
@@ -150,9 +162,39 @@ export class FighterView {
     this.group.updateMatrixWorld(true);
     const def = activeAbilityOf(f, f.activeAbility);
     const sign = def?.kind === 'arc' || def?.kind === 'hitscan' ? -1 : def ? chainStepOf(def, f.chainStep).hand ?? 1 : 1;
-    const hand = sign >= 0 ? this.rig.handL : this.rig.handR;
+    if (this.skin) { this.skin.finalize(); this.group.updateMatrixWorld(true); }
+    const hand = this.skin ? (sign >= 0 ? this.skin.anchors.handL : this.skin.anchors.handR) : sign >= 0 ? this.rig.handL : this.rig.handR;
     return hand.getWorldPosition(new THREE.Vector3());
   }
+
+  /** Swaps the procedural meshes for the skinned character. The procedural joints stay as the driver. */
+  private attachSkin(fighter: Fighter): void {
+    const a = this.appearance;
+    const kit = getKit(fighter.element);
+    const face = a?.face ?? fighter.id * 137 + 11;
+    const female = face % 2 === 1;
+    const shirt = hex(a?.armor, kit.colorDim);
+    const pants = new THREE.Color(shirt).multiplyScalar(0.09).getHex();
+    this.rig.root.traverse((o) => { if (o instanceof THREE.Mesh) o.visible = false; });
+    this.skin = new SkinnedBody(this.rig, {
+      female,
+      build: ((face * 7919) % 100) / 100,
+      skin: hex(a?.skin, 0xc68e64),
+      hair: hex(a?.hair, 0x241c19),
+      style: a?.style ?? face % 6,
+      beard: !female && face % 5 === 0,
+      shirt,
+      pants,
+      trim: hex(a?.trim, 0xe8e2d6),
+      wrap: hex(a?.cloth, 0xd9d0bd),
+      element: fighter.element,
+      elementColor: kit.color,
+    }, this.hipsRest);
+    if (this.flair) { this.flair.group.parent?.remove(this.flair.group); this.skin.anchors.neck.add(this.flair.group); }
+  }
+
+  /** Where flair and the first-person camera ride: the skinned head, or the procedural neck. */
+  private get head(): THREE.Object3D { return this.skin ? this.skin.anchors.neck : this.rig.neck; }
 
   /**
    * Trailer first-person cam: the world point between the eyes, and hides the
@@ -161,14 +203,21 @@ export class FighterView {
   /** Put a dud/star look on the head (or take it off with null). Cosmetic only. */
   setFlair(f: Flair | null): void {
     if (this.flair) {
-      this.rig.neck.remove(this.flair.group);
+      this.flair.group.parent?.remove(this.flair.group);
       this.flair.group.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
     }
     this.flair = f ? buildFlair(f) : null;
-    if (this.flair) this.rig.neck.add(this.flair.group);
+    if (this.flair) this.head.add(this.flair.group);
   }
 
   eyePoint(out: THREE.Vector3): THREE.Vector3 {
+    if (this.skin) {
+      this.skin.finalize();
+      this.group.updateMatrixWorld(true);
+      const p = this.skin.anchors.neck.localToWorld(out.set(0, 0.1, -0.02));
+      this.skin.headScale = 0.001;
+      return p;
+    }
     this.group.updateMatrixWorld(true);
     this.rig.neck.visible = false;
     return this.rig.neck.localToWorld(out.set(0, 0.11, 0));
@@ -198,7 +247,10 @@ export class FighterView {
     elapsed: number,
     subTick = 0,
   ): void {
-    if(this.executionGlow){for(const material of Object.values(this.rig.appearanceMaterials)){material.emissive.setHex(0);material.emissiveIntensity=1;}this.executionGlow=false;}
+    if (!this.skin && skinnedReady() && skinnedEnabled()) this.attachSkin(fighter);
+    if (this.skin) { this.skin.force = false; this.skin.headScale = 1; }
+    this.flinchForward = 0; this.flinchSide = 0;
+    if(this.executionGlow){for(const material of this.heatMaterials()){material.emissive.setHex(0);material.emissiveIntensity=1;}this.executionGlow=false;}
     this.rig.neck.position.set(0,.615,0);this.rig.neck.scale.setScalar(1);this.rig.neck.visible=true;
     this.flair?.update(elapsed);
     this.renderTick = world.tick + subTick;
@@ -280,6 +332,7 @@ export class FighterView {
       this.shadow.visible = true;
       this.aura.visible = true;
     }
+    if (this.skin) this.driveSkin(fighter, dt, planarSpeed, !!locomotion && locomotion !== GUARD, !!authored);
     const standing = this.lastStand && !fighter.falling && fighter.state !== 'down';
     this.standRing.visible = standing && !this.standSpent;
     this.standTimer.visible = standing && !this.standSpent;
@@ -298,6 +351,7 @@ export class FighterView {
   }
 
   studioAnimation(move: Move, time: number, victim = false, locomotion?: Pose): void {
+    if (this.skin) this.skin.force = true;
     const frame=sample(move,time);
     const pose={...(victim?frame.victim:frame.pose)};
     if(locomotion && !victim) for(const joint of ['hipL','hipR','kneeL','kneeR'] as const) pose[joint]=locomotion[joint];
@@ -309,6 +363,7 @@ export class FighterView {
 
   /** Optional paired cinematic pose, applied after normal simulation-driven sync. */
   cinematic(pose: Pose, lower = 0, roll = 0, turn = 0, plantFeet = true, size = 1): void {
+    if (this.skin) this.skin.force = true;
     this.applyPose(pose, 1);
     this.rig.body.position.y = this.cinematicFloor + lower + .85*(1-Math.cos(roll));
     this.rig.body.position.z = 0;
@@ -328,6 +383,7 @@ export class FighterView {
     this.rig.body.position.z=-.25*Math.max(0,Math.min(1,(.78-phase)/.13));
   }
   handPosition(side:'left'|'right'='right'):THREE.Vector3 {
+    if (this.skin) { this.skin.finalize(); this.group.updateMatrixWorld(true); return (side==='left'?this.skin.anchors.handL:this.skin.anchors.handR).getWorldPosition(new THREE.Vector3()); }
     this.group.updateMatrixWorld(true);
     return (side==='left'?this.rig.handL:this.rig.handR).getWorldPosition(new THREE.Vector3());
   }
@@ -336,16 +392,26 @@ export class FighterView {
     const t=Math.max(0,Math.min(1,progress));
     this.rig.neck.position.x=.35*t;this.rig.neck.position.y=.615+Math.sin(t*Math.PI)*.22;
     this.rig.neck.rotation.z+=t*1.3;this.rig.neck.scale.setScalar(1-t);this.rig.neck.visible=t<1;
+    if (this.skin) this.skin.headScale = Math.max(0.001, 1 - t);
   }
 
   hideCombatAura():void {this.aura.visible=false;this.trail.visible=false;}
 
   executionHeat(amount:number):void {
     this.executionGlow=true;
-    for(const material of Object.values(this.rig.appearanceMaterials)){material.emissive.setHex(0xff3b08);material.emissiveIntensity=amount;}
+    for(const material of this.heatMaterials()){material.emissive.setHex(0xff3b08);material.emissiveIntensity=amount;}
+  }
+
+  private heatMaterials(): THREE.MeshStandardMaterial[] {
+    return [...Object.values(this.rig.appearanceMaterials), ...(this.skin?.materials ?? [])];
   }
 
   anatomyPoint(part:'head'|'heart'):THREE.Vector3 {
+    if (this.skin) {
+      this.skin.finalize();
+      this.group.updateMatrixWorld(true);
+      return part==='head'?this.skin.anchors.neck.localToWorld(new THREE.Vector3(0,.08,0)):this.skin.anchors.spine.localToWorld(new THREE.Vector3(-.08,.36,0));
+    }
     this.group.updateMatrixWorld(true);
     return part==='head'?this.rig.neck.localToWorld(new THREE.Vector3(0,.12,0)):this.rig.spine.localToWorld(new THREE.Vector3(-.08,.39,0));
   }
@@ -404,6 +470,8 @@ export class FighterView {
     const localForward = f.flinchDirZ * -cos + f.flinchDirX * sin;
     const localSide = f.flinchDirX * cos + f.flinchDirZ * sin;
 
+    this.flinchForward = localForward * amount;
+    this.flinchSide = localSide * amount;
     this.rig.spine.rotation.x -= localForward * amount;
     this.rig.spine.rotation.z -= localSide * amount;
     this.rig.neck.rotation.x -= localForward * amount * 0.7;
@@ -615,9 +683,9 @@ export class FighterView {
     this.dodgeAura.update(0,0,false);
 
     // Knocked down: fall backwards rather than standing in a crouch.
-    const downTarget = f.state === 'down' ? -1.25 : 0;
+    const downTarget = f.state === 'down' && !this.skin ? -1.25 : 0;
     this.rig.body.rotation.x += (downTarget - this.rig.body.rotation.x) * Math.min(1, dt * 7);
-    if (f.state === 'down') this.rig.body.position.y = f.y + 0.35;
+    if (f.state === 'down') this.rig.body.position.y = f.y + (this.skin ? 0 : 0.35);
     if (f.grounded && !f.falling && f.state !== 'down' && f.state !== 'dash') {
       this.group.updateMatrixWorld(true);
       const soleL = this.rig.kneeL.localToWorld(new THREE.Vector3(0,-0.46,-0.05)).y;
@@ -700,7 +768,39 @@ export class FighterView {
     this.landSquash = THREE.MathUtils.clamp(speed / FIGHTER.jumpSpeed, 0.25, 1);
   }
 
+  /** Tells the skinned body what the fighter is doing this frame. */
+  private driveSkin(f: Fighter, dt: number, speed: number, walkingLegs: boolean, authored: boolean): void {
+    const skin = this.skin!;
+    const st = f.state;
+    let upper = 0, lower = 0;
+    const committed = (st === 'cast' || st === 'active' || st === 'channel' || st === 'recovery') && !!f.activeAbility;
+    if (committed || (authored && st !== 'idle')) { upper = 1; lower = walkingLegs ? 0 : 1; }
+    else if (st === 'dash') { upper = 1; lower = 1; }
+    else if (st === 'idle' && f.blocking) { upper = 1; lower = 0; }
+    const cos = Math.cos(f.yaw), sin = Math.sin(f.yaw);
+    const body = this.rig.body;
+    const planted = f.grounded && !f.falling && st !== 'down' && st !== 'dash' && st !== 'stagger';
+    skin.update({
+      dt,
+      state: st,
+      grounded: f.grounded && !f.falling,
+      falling: f.falling,
+      vy: f.vy,
+      vx: speed > 0.05 ? f.vel.x * cos + f.vel.z * sin : 0,
+      vz: speed > 0.05 ? -f.vel.x * sin + f.vel.z * cos : 0,
+      hitWeight: f.lastHitWeight,
+      upper,
+      lower,
+      snap: st === 'dash' && !f.activeAbility,
+      ground: planted ? (f.y - body.position.y) / Math.max(0.2, body.scale.y) : null,
+      flinchForward: upper < 0.5 ? this.flinchForward : 0,
+      flinchSide: upper < 0.5 ? this.flinchSide : 0,
+    });
+  }
+
   dispose(): void {
+    this.skin?.dispose();
+    this.skin = null;
     this.studioClips.forEach(c=>c.dispose());
     this.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {

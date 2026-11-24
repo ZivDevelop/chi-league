@@ -1,4 +1,18 @@
-# Audio credits
+# Credits
+
+## 3D characters and animation
+
+Everything in `models/` comes from Quaternius (https://quaternius.com), released under
+**CC0 1.0** (public domain). No credit is required; it is given anyway: **Models by @Quaternius**.
+The licence was checked on the source pages on 2026-11-24. Team
+kits, element gear and colours are painted on top in code (`src/render/skinned-body.ts`).
+
+| File(s) | Pack | Page |
+|---|---|---|
+| male.glb, female.glb, *_base.jpg, eye.jpg, hair_*.glb, eyebrows_*.glb | Universal Base Characters | https://quaternius.itch.io/universal-base-characters |
+| anims.glb | Universal Animation Library 1 and 2 | https://quaternius.itch.io/universal-animation-library |
+
+## Audio
 
 Every combat sound in `audio/sfx/` is a trimmed, peak-normalised, mono mp3 cut
 from a recording released under **CC0 1.0** (public domain) on OpenGameArt.org.

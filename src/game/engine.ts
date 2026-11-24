@@ -17,6 +17,7 @@ import { energyClock } from '@/render/energy';
 import { PARTICLE_LAYER, particleMaterial, particleSettings } from '@/render/particles';
 import { createStage, type Stage } from '@/render/scene';
 import { Vfx } from '@/render/vfx';
+import { flushSkins } from '@/render/skinned-body';
 
 /** Something that owns the frame while it is active (a live match). */
 export interface FrameOwner {
@@ -281,6 +282,7 @@ export class Engine {
     this.stage.update(dt, this.elapsed);
     energyClock.value = this.elapsed;
     this.syncLights();
+    flushSkins();
     this.composer.render();
   };
 

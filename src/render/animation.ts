@@ -2,6 +2,13 @@ import { GUARD, lerpPose, type AbilityPose, type Pose } from './poses';
 import type { ElementId } from '@/data/elements';
 
 const smooth = (t: number) => { const x = Math.max(0, Math.min(1,t)); return x*x*(3-2*x); };
+const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
+/** Coils a little past the windup, then eases back into it: the body loads before it fires. */
+const coil = (t: number) => { const x = clamp01(t); const s = 1.7; return 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2); };
+/** Snaps out fast and overshoots the strike by about 12%, landing on it exactly at contact. */
+const snap = (t: number) => { const x = clamp01(t); const s = 1.95; return 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2); };
+/** Damped spring back to guard: swings a few percent past it, then settles. Exactly 1 at the end. */
+const settle = (t: number) => { const x = clamp01(t); const spring = 1 - Math.exp(-6.5 * x) * Math.cos(7.5 * x); const tail = x ** 4; return spring * (1 - tail) + tail; };
 
 /** Reach the release pose at the cast boundary, then follow through without replaying the strike. */
 export function attackPoseAt(pair: AbilityPose, phase: 'cast' | 'recovery', tick: number, start: number, end: number, entry: Pose = GUARD): Pose {
@@ -9,11 +16,11 @@ export function attackPoseAt(pair: AbilityPose, phase: 'cast' | 'recovery', tick
   if(phase === 'cast') {
     // Short jabs spend fewer frames loading; long ultimates hold their recognizable anticipation.
     const loadEnd = end-start <= 6 ? 0.35 : 0.58;
-    if(t < loadEnd) return lerpPose(entry,pair.cast,smooth(t/loadEnd));
-    return lerpPose(pair.cast,pair.strike,smooth((t-loadEnd)/(1-loadEnd)));
+    if(t < loadEnd) return lerpPose(entry,pair.cast,coil(smooth(t/loadEnd)));
+    return lerpPose(pair.cast,pair.strike,snap((t-loadEnd)/(1-loadEnd)));
   }
-  // Preserve the contact silhouette briefly, including during whiff-extended recovery.
-  return lerpPose(pair.strike,GUARD,smooth((t-0.12)/0.88));
+  // Preserve the contact silhouette briefly, including during whiff-extended recovery, then spring home.
+  return lerpPose(pair.strike,GUARD,settle((t-0.12)/0.88));
 }
 
 /** Element-specific whole-body articulation, with zero displacement at contact. */
