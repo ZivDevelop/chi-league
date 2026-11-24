@@ -10,7 +10,7 @@ import { ARENA } from '@/data/arena';
 import type { WorldState as World } from '@/sim/types';
 
 type Ambient = 'wide' | 'sky' | 'track' | 'shoulder' | 'low' | 'crane' | 'endline';
-type Cutaway = 'impact' | 'ultimate' | 'ringOut' | 'intro' | 'roundEnd' | 'final';
+type Cutaway = 'impact' | 'ultimate' | 'ringOut' | 'intro' | 'roundEnd' | 'final' | 'clutch';
 type ShotKind = Ambient | Cutaway;
 
 interface Shot {
@@ -38,9 +38,9 @@ export interface Framing {
 
 const LABEL: Record<ShotKind, string> = {
   wide: 'Broadcast', sky: 'Sky Cam', track: 'Tracking', shoulder: 'Shoulder Cam', low: 'Hero Cam', crane: 'Crane', endline: 'End Line',
-  impact: 'Replay Angle', ultimate: 'Ultimate Cam', ringOut: 'Splash Cam', intro: 'Arena Sweep', roundEnd: 'Round Recap', final: 'Final Round',
+  impact: 'Replay Angle', ultimate: 'Ultimate Cam', ringOut: 'Splash Cam', intro: 'Arena Sweep', roundEnd: 'Round Recap', final: 'Final Round', clutch: 'Hero Cam',
 };
-const PRIORITY: Record<Cutaway, number> = { impact: 1, ultimate: 2, ringOut: 3, intro: 4, roundEnd: 4, final: 5 };
+const PRIORITY: Record<Cutaway, number> = { impact: 1, ultimate: 2, ringOut: 3, intro: 4, roundEnd: 4, final: 5, clutch: 6 };
 /** Never cut more often than this, so the edit reads instead of strobing. */
 const MIN_SHOT = 0.9;
 const CUTAWAY_COOLDOWN = 2.6;
@@ -76,7 +76,7 @@ export class Director {
     // Ultimates are the show: they skip the pacing rules that keep small hits from strobing the edit.
     if (p <= 1 && elapsed - this.lastCutaway < CUTAWAY_COOLDOWN) return;
     if (p <= 1 && elapsed - this.shot.start < MIN_SHOT) return;
-    const len = { impact: 1.5, ultimate: 3, ringOut: 3, intro: 3.2, roundEnd: 4.5, final: 4.6 }[kind];
+    const len = { impact: 1.5, ultimate: 3, ringOut: 3, intro: 3.2, roundEnd: 4.5, final: 4.6, clutch: 5.5 }[kind];
     this.lastCutaway = elapsed;
     this.shot = this.make(kind, subject, other, elapsed, len, p);
     this.snap = kind !== 'intro' && kind !== 'final';
@@ -87,7 +87,7 @@ export class Director {
     const w = this.world;
     if (elapsed >= this.shot.until || !this.valid(this.shot)) this.nextAmbient(elapsed);
     // The recap belongs to the break: once the next round is live, back to play.
-    if (this.shot.kind === 'roundEnd' && w.round.phase === 'fight') this.nextAmbient(elapsed);
+    if ((this.shot.kind === 'roundEnd' || this.shot.kind === 'clutch') && w.round.phase === 'fight') this.nextAmbient(elapsed);
     const s = this.shot;
     const t = elapsed - s.start;
     const span = Math.max(0.001, s.until - s.start);
@@ -210,6 +210,16 @@ export class Director {
         fov = 44 - u * 6; stiff = 2.4; lookStiff = 4;
         break;
       }
+      case 'clutch': {
+        // The one who won it alone: start at their boots looking up, then
+        // a slow orbit that climbs out to show the empty deck around them.
+        const a = s.base + t * 0.28 * s.side;
+        const r = 3.2 + u * 6;
+        P.set(sx + Math.cos(a) * r, 0.5 + u * u * 4.5 + sy, sz + Math.sin(a) * r);
+        L.set(sx, 1.6 + sy - u * 0.4, sz);
+        fov = 34 + u * 12; stiff = 3.5; lookStiff = 8;
+        break;
+      }
       case 'roundEnd': {
         const a = s.base + t * 0.35 * s.side;
         P.set(sx + Math.cos(a) * 9, 3.6, sz + Math.sin(a) * 9);
@@ -243,13 +253,13 @@ export class Director {
   }
 
   private isCutaway(k: ShotKind): boolean {
-    return k === 'impact' || k === 'ultimate' || k === 'ringOut' || k === 'intro' || k === 'roundEnd' || k === 'final';
+    return k === 'impact' || k === 'ultimate' || k === 'ringOut' || k === 'intro' || k === 'roundEnd' || k === 'final' || k === 'clutch';
   }
 
   /** A shot about one fighter stops making sense once they are out. */
   private valid(s: Shot): boolean {
     if (s.kind === 'ringOut') return (this.world.fighters[s.subject]?.y ?? 0) > -1.2;
-    if (s.kind === 'roundEnd' || !['track', 'shoulder', 'low', 'impact', 'ultimate'].includes(s.kind)) return true;
+    if (s.kind === 'roundEnd' || s.kind === 'clutch' || !['track', 'shoulder', 'low', 'impact', 'ultimate'].includes(s.kind)) return true;
     return this.world.fighters[s.subject]?.state !== 'down';
   }
 

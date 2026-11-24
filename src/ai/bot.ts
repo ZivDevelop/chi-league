@@ -124,6 +124,18 @@ export class Bot {
     let pick: Fighter | undefined;
     if (this.targetPolicy === "focus") pick = enemies.find((f) => f.id === this.focusId);
     if (!pick && this.targetPolicy === "weakest") pick = [...enemies].sort((a, b) => a.hp - b.hp)[0];
+    // Personality targeting, only when the coach left the pick to the player.
+    if (!pick && this.targetPolicy === "lane" && this.persona.hunt === "edge") {
+      pick = [...enemies].sort((a, b) => edgeGap(world, a.pos.x, a.pos.z) - edgeGap(world, b.pos.x, b.pos.z))[0];
+    }
+    if (!pick && this.targetPolicy === "lane" && this.persona.hunt === "protect") {
+      const mates = world.fighters.filter((f) => f.id !== me.id && !hostile(me, f) && f.state !== "down" && !f.falling);
+      const weak = mates.sort((a, b) => a.hp - b.hp)[0];
+      if (weak && weak.hp < me.hp) {
+        pick = [...enemies].sort((a, b) =>
+          Math.hypot(a.pos.x - weak.pos.x, a.pos.z - weak.pos.z) - Math.hypot(b.pos.x - weak.pos.x, b.pos.z - weak.pos.z))[0];
+      }
+    }
     if (!pick) {
       pick = [...enemies].sort((a, b) =>
         Math.abs(a.pos.x - me.pos.x) + Math.hypot(a.pos.x - me.pos.x, a.pos.z - me.pos.z) * 0.35 -
@@ -212,11 +224,13 @@ export class Bot {
     // Recovery uses exactly the human jump/dash resources. Steering begins
     // immediately, while the tier's reaction gate governs the rescue dash.
     if (me.falling) {
-      // A bot finds the edge save about one fall in ten, and late.
+      // The edge save scales with skill: a Rookie almost never finds it, a
+      // Master about one fall in four. Anchors and Brawlers find it a bit more.
       if (world.mode === 'league' && !me.clutchUsed && !me.clutch) {
         if (this.clutchFall !== me.lastGroundedAt) {
           this.clutchFall = me.lastGroundedAt;
-          this.clutchAt = random(rng) < 0.08 ? world.tick + 6 + Math.floor(random(rng) * 14) : -1;
+          const chance = 0.03 + this.tier.dodgeSkill * 0.2 + (this.persona.clutchBonus ?? 0);
+          this.clutchAt = random(rng) < chance ? world.tick + 6 + Math.floor(random(rng) * 14) : -1;
         }
         if (this.clutchAt >= 0 && world.tick >= this.clutchAt) { cmd.buttons |= BUTTON.dodge; return cmd; }
       }
@@ -420,7 +434,7 @@ export class Bot {
     // Punish a read pattern with a timed guard: hold block into a close, repeated
     // commitment so it lands as a parry. Projectile spam is answered by the
     // (spamRead-boosted) dodge in assessThreats instead.
-    if (this.tier.attackPauseTicks === 0 && justCommitted && this.spamRead > 0.5 && me.grounded && me.state === 'idle') {
+    if (this.tier.attackPauseTicks === 0 && justCommitted && this.spamRead > (this.persona.readThreshold ?? 0.5) && me.grounded && me.state === 'idle') {
       const dx = foe.pos.x - me.pos.x;
       const dz = foe.pos.z - me.pos.z;
       const dist = Math.hypot(dx, dz);

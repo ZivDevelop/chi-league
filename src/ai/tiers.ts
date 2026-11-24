@@ -53,6 +53,16 @@ export interface Personality {
   adapt: number;
   /** 0..1 — tendency to answer a read with a timed guard rather than a dodge. */
   guardTendency: number;
+  /**
+   * Who it picks a fight with when the coach leaves targeting to it: `edge`
+   * hunts whoever is closest to falling off, `protect` goes after whoever is
+   * pressuring its weakest teammate. Unset keeps the lane pick.
+   */
+  hunt?: 'edge' | 'protect';
+  /** How sure the spam read must be before it guards (default 0.5). Lower = parries sooner. */
+  readThreshold?: number;
+  /** Added to the tier's chance of finding the edge save on a fall. */
+  clutchBonus?: number;
 }
 
 export const PERSONALITIES: Record<string, Personality> = {
@@ -95,6 +105,51 @@ export const PERSONALITIES: Record<string, Personality> = {
     feintChance: 0.42,
     adapt: 0.68,
     guardTendency: 0.5,
+  },
+  // Waits for you to swing, then parries and punishes. Rarely attacks first.
+  counter: {
+    label: 'Counter-puncher',
+    rangeBias: 0.85,
+    aggressionBias: -0.12,
+    mixup: 0.35,
+    feintChance: 0.3,
+    adapt: 0.85,
+    guardTendency: 0.8,
+    readThreshold: 0.3,
+  },
+  // All in, all the time. Walks through fire to get close; hardly ever guards.
+  brawler: {
+    label: 'Brawler',
+    rangeBias: 0.5,
+    aggressionBias: 0.32,
+    mixup: 0.2,
+    feintChance: 0.05,
+    adapt: 0.3,
+    guardTendency: 0.12,
+    clutchBonus: 0.04,
+  },
+  // Picks out whoever is nearest the drop and keeps shoving them toward it.
+  hunter: {
+    label: 'Edge Hunter',
+    rangeBias: 0.8,
+    aggressionBias: 0.12,
+    mixup: 0.45,
+    feintChance: 0.14,
+    adapt: 0.5,
+    guardTendency: 0.35,
+    hunt: 'edge',
+  },
+  // Plays for the team: goes after whoever is beating up the weakest teammate.
+  anchor: {
+    label: 'Anchor',
+    rangeBias: 1.05,
+    aggressionBias: -0.04,
+    mixup: 0.35,
+    feintChance: 0.12,
+    adapt: 0.6,
+    guardTendency: 0.55,
+    hunt: 'protect',
+    clutchBonus: 0.1,
   },
 };
 

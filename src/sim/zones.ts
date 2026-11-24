@@ -15,6 +15,7 @@ import { ARENA, DUEL_RING, MATCH } from '@/data/arena';
 import { resetForRound } from './fighter';
 import { ringOut } from './rounds';
 import { random } from './rng';
+import { rollModifier, setUpVenue, tractionFor, updateModifier } from './modifiers';
 import { BUTTON, type InputCommand } from '@/input/command';
 import { consume, requested } from './input-buffer';
 import type { Fighter, WorldState } from './types';
@@ -66,6 +67,35 @@ export const overtimeProgress = (world: WorldState): number =>
 /**
 /** +1 for the team that lives on +Z, -1 for the team on -Z. */
 export const sideOf = (f: Fighter): number => ((f.team ?? 0) === 0 ? -1 : 1);
+
+/**
+ * Back In It: a fallen bender climbs out of the pool onto their own back
+ * line, shaken but standing. They come back in the last zone, so their side
+ * gives up the ground they lost, but the numbers are even again.
+ */
+export const reviveFighter = (world: WorldState, f: Fighter, by: number, hp: number): void => {
+  const side = sideOf(f);
+  f.pos.x = f.spawnX ?? 0;
+  f.pos.z = side * ARENA.halfLength * 0.75;
+  f.previousPos = { ...f.pos };
+  f.vel.x = 0; f.vel.z = 0;
+  f.knockback.x = 0; f.knockback.z = 0;
+  f.y = 0; f.vy = 0;
+  f.grounded = true;
+  f.falling = false;
+  f.clutch = undefined;
+  f.zone = ZONES;
+  f.hp = hp;
+  f.state = 'idle';
+  f.stateUntil = world.tick;
+  f.activeAbility = null;
+  f.blocking = false;
+  f.airDashAvailable = true;
+  f.jumpConsumed = false;
+  f.yaw = (f.team ?? 0) === 0 ? Math.PI : 0;
+  f.iframesUntil = world.tick + ticks(1);
+  world.events.push({ type: 'backInIt', fighter: f.id, by });
+};
 
 /** Distance from the centre line into the fighter's own half. */
 export const depthOf = (f: Fighter): number => f.pos.z * sideOf(f);
@@ -256,6 +286,7 @@ export const updateLeagueRound = (world: WorldState): void => {
         endRound(world, a === 0 && b === 0 ? null : a === 0 ? 1 : 0);
         return;
       }
+      updateModifier(world);
       if (r.overtime) {
         // Sudden death: the first side to take ground takes the round.
         const gain = [territory(world, 0) - r.overtime[0], territory(world, 1) - r.overtime[1]];
@@ -343,6 +374,9 @@ const startNextRound = (world: WorldState): void => {
   r.duel = false;
   r.ring = false;
   if (r.teamWins![0] === LEAGUE_MATCH.roundsToWin - 1 && r.teamWins![1] === LEAGUE_MATCH.roundsToWin - 1) setUpDecider(world);
+  rollModifier(world);
+  setUpVenue(world);
+  for (const f of world.fighters) f.traction = tractionFor(world);
   world.events.push({ type: 'respawn' });
 };
 

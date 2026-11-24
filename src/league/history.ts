@@ -24,6 +24,7 @@ export const AWARDS: Record<AwardId, { name: string; icon: string; blurb: string
   rookie: { name: 'Rookie of the Year', icon: '✨', blurb: 'Best bender aged 20 or under' },
   striker: { name: 'Golden Fist', icon: '🥊', blurb: 'Most knockouts' },
   wall: { name: 'The Wall', icon: '🛡️', blurb: 'Most parries' },
+  clutch: { name: 'Clutch Player', icon: '🦁', blurb: 'Most rounds won alone on a Last Stand' },
 };
 export const AWARD_IDS = Object.keys(AWARDS) as AwardId[];
 
@@ -34,10 +35,11 @@ export const RECORDS: Record<RecordId, { name: string; icon: string; unit: strin
   streak: { name: 'Longest win streak', icon: '🔥', unit: 'wins' },
   winsSeason: { name: 'Most wins in a season', icon: '🏆', unit: 'wins' },
   sweep: { name: 'Clean sweeps (3–0)', icon: '⚡', unit: 'sweeps' },
+  standsSeason: { name: 'Most Last Stands won in a season', icon: '🦁', unit: 'stands' },
 };
 export const RECORD_IDS = Object.keys(RECORDS) as RecordId[];
 
-interface Line { bender: Bender; team: string; matches: number; rating: number; kos: number; parries: number }
+interface Line { bender: Bender; team: string; matches: number; rating: number; kos: number; parries: number; stands: number }
 
 /** Every lineup bender's season, real for the player's club and estimated for the rest. */
 const seasonLines = (c: Career, table: Standing[]): Line[] => {
@@ -55,6 +57,7 @@ const seasonLines = (c: Career, table: Standing[]): Line[] => {
           rating: log.reduce((s, m) => s + m.rating, 0) / log.length,
           kos: log.reduce((s, m) => s + m.knockouts, 0),
           parries: log.reduce((s, m) => s + m.parries, 0),
+          stands: log.reduce((s, m) => s + (m.stands ?? 0), 0),
         });
       }
       continue;
@@ -68,6 +71,8 @@ const seasonLines = (c: Career, table: Standing[]): Line[] => {
         rating: clamp(5 + edge * 0.06 + (winRate - 0.5) * 1.6 + (noise(c, b.id, 1) - 0.5) * 1.1, 2, 9.5),
         kos: Math.round(matches * clamp(0.55 + edge * 0.02 + (b.stats.power - 50) / 120 + (noise(c, b.id, 2) - 0.5) * 0.5, 0.05, 2)),
         parries: Math.round(matches * clamp(1 + edge * 0.03 + (b.stats.reflexes - 50) / 60 + (noise(c, b.id, 3) - 0.5) * 0.8, 0.1, 4)),
+        // Rare: about one a season for a good bender, more for the ones built for it.
+        stands: Math.floor(matches * clamp(0.04 + edge * 0.003 + (b.quirks.includes('clutch') ? 0.06 : 0), 0, 0.2) + noise(c, b.id, 4)),
       });
     }
   }
@@ -87,6 +92,7 @@ export const seasonAwards = (c: Career, table: Standing[]): Award[] => {
     award('rookie', lines.filter((l) => l.bender.age <= 20), (l) => l.rating, (l) => `${l.rating.toFixed(1)} avg, age ${l.bender.age}`),
     award('striker', lines, (l) => l.kos + l.rating / 100, (l) => `${l.kos} KOs`),
     award('wall', lines, (l) => l.parries + l.rating / 100, (l) => `${l.parries} parries`),
+    award('clutch', lines.filter((l) => l.stands > 0), (l) => l.stands + l.rating / 100, (l) => `${l.stands} Last Stand${l.stands > 1 ? 's' : ''} won`),
   ].filter((a): a is Award => !!a);
 };
 
@@ -124,7 +130,10 @@ export const fileSeason = (
   // Season records.
   const mine = table.find((r) => r.team === c.playerTeam);
   if (mine) setRecord(c, 'winsSeason', mine.won, `${mine.won}–${mine.lost} in the ${LEAGUES[entry.tier].short}`);
-  for (const { b, log } of mineLines) setRecord(c, 'kosSeason', log.reduce((s, m) => s + m.knockouts, 0), display(b), b.id);
+  for (const { b, log } of mineLines) {
+    setRecord(c, 'kosSeason', log.reduce((s, m) => s + m.knockouts, 0), display(b), b.id);
+    setRecord(c, 'standsSeason', log.reduce((s, m) => s + (m.stands ?? 0), 0), display(b), b.id);
+  }
 };
 
 /** After every player match: single-match records and streaks. */

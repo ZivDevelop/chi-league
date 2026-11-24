@@ -1829,14 +1829,37 @@ export const MOVE_BOOK: Record<ElementId, Record<AbilitySlot, string[]>> = (() =
   return out;
 })();
 
-/** A bender's moveset from the arena pool. A stable seed means the same bender always brings the same moves. */
+/**
+ * A bender's moveset. A stable seed means the same bender always brings the
+ * same moves. The staple turns up only ~30% of the time: when most of the
+ * league walked out with the same four moves, every opponent fought the same
+ * fight. Half the time it is another arena-pool option, and ~20% of the time a
+ * trainable technique the bender arrived already knowing.
+ */
 export const arenaLoadout = (id: ElementId, seed: number): Loadout => {
   const out = {} as Loadout;
   let h = seed >>> 0;
   for (const slot of ABILITY_SLOTS) {
     h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
     const pool = ARENA_POOL[id][slot];
-    // The staple 60% of the time, otherwise one of the alternatives.
+    const book = MOVE_BOOK[id][slot].slice(pool.length);
+    const roll = h % 10;
+    const pick = h >>> 8;
+    if (roll < 3) out[slot] = pool[0];
+    else if (roll < 8 && pool.length > 1) out[slot] = pool[1 + (pick % (pool.length - 1))];
+    else if (book.length) out[slot] = book[pick % book.length];
+    else out[slot] = pool[pick % pool.length];
+  }
+  return out;
+};
+
+/** The pre-overhaul roll (staple 60%), kept so benders in older saves keep the moves they arrived with. */
+export const legacyArenaLoadout = (id: ElementId, seed: number): Loadout => {
+  const out = {} as Loadout;
+  let h = seed >>> 0;
+  for (const slot of ABILITY_SLOTS) {
+    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
+    const pool = ARENA_POOL[id][slot];
     out[slot] = h % 10 < 6 || pool.length === 1 ? pool[0] : pool[1 + ((h >>> 8) % (pool.length - 1))];
   }
   return out;

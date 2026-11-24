@@ -66,11 +66,14 @@ export const updateHazards = (world: WorldState): void => {
       world.hazards.splice(i, 1);
       continue;
     }
-    if (world.tick < h.nextTick) continue;
+    if (world.tick < h.nextTick || world.tick < (h.armsAt ?? 0)) continue;
     h.nextTick = world.tick + ticks(TICK_INTERVAL);
+    // owner -1: a neutral hazard (Ember Rain). It burns anyone and credits nobody.
+    const owner = h.owner >= 0 ? world.fighters[h.owner] : undefined;
 
     for (const f of world.fighters) {
-      if (!hostile(world.fighters[h.owner], f) || world.tick < f.iframesUntil) continue;
+      if ((owner && !hostile(owner, f)) || world.tick < f.iframesUntil) continue;
+      if (f.benched) continue;
       if (f.state === 'down' || f.falling) continue;
       // Airborne clears it, exactly like every other ground-coupled effect in
       // the game. Jumping a fire pool is meant to work.
@@ -82,9 +85,10 @@ export const updateHazards = (world: WorldState): void => {
       f.hp = Math.max(0, f.hp - damage);
       f.damageTaken += damage;
 
-      const owner = world.fighters[h.owner];
-      owner.damageDealt += damage;
-      owner.ult = clamp(owner.ult + damage * FIGHTER.ultPerDamageDealt, 0, FIGHTER.maxUlt);
+      if (owner) {
+        owner.damageDealt += damage;
+        owner.ult = clamp(owner.ult + damage * FIGHTER.ultPerDamageDealt, 0, FIGHTER.maxUlt);
+      }
       f.ult = clamp(f.ult + damage * FIGHTER.ultPerDamageTaken, 0, FIGHTER.maxUlt);
 
       applyStatus(world, f, h.status, owner);

@@ -207,6 +207,8 @@ export interface Fighter {
   clutch?: { start: number; until: number; from: { x: number; y: number; z: number }; to: { x: number; z: number } };
   /** League: sitting this round out (a one-on-one decider). Out of play and off the deck. */
   benched?: boolean;
+  /** Ground grip, 1 = normal. Lowered by a Slick Deck round. */
+  traction?: number;
 
   blocking: boolean;
   /** Movement multiplier from slows/roots; 1 = unimpeded. */
@@ -307,7 +309,12 @@ export interface Hazard {
   expiresAt: number;
   /** Next tick this hazard checks who is standing in it. */
   nextTick: number;
+  /** Neutral hazards (owner -1) glow harmlessly until this tick, then burn. */
+  armsAt?: number;
 }
+
+/** A league round condition, rolled from round 2 on (see sim/modifiers.ts). */
+export type RoundModifier = 'crosswind' | 'emberRain' | 'slick' | 'overcharge' | 'heavy' | 'chiSurge';
 
 export type RoundPhase = 'intro' | 'fight' | 'roundOver' | 'matchOver';
 
@@ -337,6 +344,12 @@ export interface RoundState {
    * ground each team had taken when it began; the first team to add to it wins.
    */
   overtime?: [number, number] | null;
+  /** League: this round's condition, or null for a plain round. */
+  modifier?: RoundModifier | null;
+  /** Crosswind push on shots along x, signed. */
+  wind?: number;
+  /** Harbor venue: the floating stage's list, a sideways drift along x in units/s, signed. */
+  list?: number;
 }
 
 /** Fire-and-forget signals for the renderer and audio. Cleared every step. */
@@ -457,6 +470,8 @@ export type SimEvent =
    * rather than interpolate, or they visibly slide across the arena.
    */
   | { type: 'respawn' }
+  /** Back In It: a Last Stand knockout pulled `fighter` back onto the deck. `by` scored it. */
+  | { type: 'backInIt'; fighter: FighterId; by: FighterId }
   /** League: the clock ran out on a close round. Sudden death: the next team to gain ground wins. */
   | { type: 'overtime' }
   /** League: a knocked-out bender is back on the deck mid-round (zone three), earned by a Last Stand knockout. */
@@ -468,6 +483,8 @@ export interface WorldState {
   tick: number;
   fighters: Fighter[];
   mode?: 'invasion' | 'league';
+  /** League venue: the league tier the match is played in (0 Mudpit .. 3 Grand Arena). See sim/modifiers VENUES. */
+  venue?: number;
   sceneryRay?: (from: Vec2 & { y: number }, to: Vec2 & { y: number }) => boolean;
   sceneryBlocked?: (from: Vec2, to: Vec2, height: number, radius?: number) => boolean;
   floorAt?: (x: number, z: number, below: number) => number;

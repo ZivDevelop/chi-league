@@ -14,16 +14,22 @@ import { OVERTIME, teamOf, territory } from '../src/sim/zones';
 const MATCHES = Number(process.argv[2] ?? 40);
 // --baseline: the clutch rules off, to compare against.
 if (process.argv.includes('--baseline')) { OVERTIME.enabled = false; COMEBACK.wallUlt = 0; COMEBACK.rally = { power: 1, resist: 1, stability: 1 }; }
+// --venue=N: play every match at league tier N's venue (props, deck).
+const venueArg = process.argv.find((a) => a.startsWith('--venue='));
+const venue = venueArg ? Number(venueArg.split('=')[1]) : undefined;
 const scores: Record<string, number> = {};
 let rounds = 0, wipes = 0, onTime = 0, draws = 0, oneVone = 0, late = 0, comeback = 0, stands = 0, decider = 0, matchComebacks = 0;
-let overtimes = 0, otDecided = 0, clutchRounds = 0;
+let overtimes = 0, otDecided = 0, clutchRounds = 0, backIns = 0, backInWins = 0;
+let backThisRound = -1;
 let marginSum = 0, lenSum = 0;
+// Round conditions: how often each comes up, and how it bends round length and wipes.
+const mods: Record<string, { n: number; len: number; wipes: number }> = {};
 for (let m = 0; m < MATCHES; m++) {
   const seed = 700 + m;
   const rng = createRng(seed);
   const used = new Set<string>();
   const mk = (s: number) => { const g = createRng(s); return [0, 1, 2].map((i) => makeBender(g, `x${s}-${i}`, { base: 60, spread: 8 })); };
-  const match = new LeagueMatch({ home: { team: makeTeam(rng, 'h', used), lineup: mk(seed * 3) }, away: { team: makeTeam(rng, 'a', used), lineup: mk(seed * 3 + 1) }, seed });
+  const match = new LeagueMatch({ home: { team: makeTeam(rng, 'h', used), lineup: mk(seed * 3) }, away: { team: makeTeam(rng, 'a', used), lineup: mk(seed * 3 + 1) }, seed, venue });
   const w = match.world;
   let t = 0, start = 0, wasOneVOne = false, trailed: [boolean, boolean] = [false, false], lastSwing = 0, prevLead = 0, ot = false;
   const behind2: [boolean, boolean] = [false, false];
@@ -40,13 +46,19 @@ for (let m = 0; m < MATCHES; m++) {
     for (const e of w.events) {
       if (e.type === 'roundStart') { start = w.tick; wasOneVOne = false; trailed = [false, false]; lastSwing = 0; prevLead = 0; ot = false; if (e.duel) decider++; }
       if (e.type === 'overtime') { overtimes++; ot = true; }
+      if (e.type === 'backInIt') { backIns++; backThisRound = w.fighters[e.fighter].team ?? 0; }
       if (e.type === 'roundEnd') {
         rounds++;
+        if (backThisRound >= 0 && e.winner === backThisRound) backInWins++;
+        backThisRound = -1;
         lenSum += (w.tick - start) / TICK_RATE;
         const up = [0, 1].map((tm) => teamOf(w, tm).filter((f) => !f.benched && f.state !== 'down').length);
         if (e.winner === null) draws++;
         else { marginSum += up[e.winner] - up[1 - e.winner]; if (trailed[e.winner]) comeback++; }
         if (up[0] === 0 || up[1] === 0) wipes++; else onTime++;
+        const mk = w.round.ring ? '(decider)' : w.round.modifier ?? '(none)';
+        const mo = (mods[mk] ??= { n: 0, len: 0, wipes: 0 });
+        mo.n++; mo.len += (w.tick - start) / TICK_RATE; if (up[0] === 0 || up[1] === 0) mo.wipes++;
         if (ot && w.round.clock > 0) otDecided++;
         if (wasOneVOne) oneVone++;
         const isLate = lastSwing > 0 && lastSwing < 10 * TICK_RATE;
@@ -70,3 +82,6 @@ console.log(`wipes ${pct(wipes)}  on time ${pct(onTime)}  draws ${pct(draws)}  a
 console.log(`1v1 ${pct(oneVone)}  swing in last 10s/OT ${pct(late)}  won from behind ${pct(comeback)}  last-stand wins ${stands}`);
 console.log(`overtimes ${pct(overtimes)} (settled by a push/KO ${otDecided})`);
 console.log(`CLUTCH ROUNDS ${pct(clutchRounds)}`);
+console.log(`back in it ${pct(backIns)}  rounds then won by that side ${backInWins}`);
+console.log('round conditions:');
+for (const [k, v] of Object.entries(mods).sort((a, b) => b[1].n - a[1].n)) console.log(`  ${k.padEnd(11)} ${pct(v.n)}  avg ${(v.len / v.n).toFixed(1)}s  wipes ${(100 * v.wipes / v.n).toFixed(0)}%`);

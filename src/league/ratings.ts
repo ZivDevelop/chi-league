@@ -6,7 +6,7 @@
  * player, which is far funnier than a sponge.
  */
 import type { BotTier } from '@/ai/tiers';
-import { ABILITY_SLOTS, MOVE_BOOK, arenaLoadout, type ElementId, type Loadout } from '@/data/elements';
+import { ABILITY_SLOTS, MOVE_BOOK, arenaLoadout, legacyArenaLoadout, type ElementId, type Loadout } from '@/data/elements';
 import type { TeamSlot } from '@/sim/world';
 import { tg, traitStatMods } from './traits';
 import { STAT_IDS, type Bender, type QuirkId, type StatId, type Stats, type Tactics } from './types';
@@ -70,11 +70,30 @@ export const effectiveStats = (b: Bender, context: { playoffs?: boolean; home?: 
   return out;
 };
 
-/** The moveset a bender arrived with, fixed for their career by their id. */
-export const naturalMoves = (b: Bender): Loadout => {
+const idSeed = (id: string): number => {
   let h = 2166136261;
-  for (let i = 0; i < b.id.length; i++) h = Math.imul(h ^ b.id.charCodeAt(i), 16777619);
-  return arenaLoadout(b.element, h);
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h;
+};
+
+/** The moveset a bender arrived with, fixed for their career by their id. */
+export const naturalMoves = (b: Bender): Loadout => arenaLoadout(b.element, idSeed(b.id));
+
+/**
+ * Save migration: the moveset roll changed, so a bender from an older save
+ * learns and equips what they used to arrive with. Only benders generated
+ * after the change get the wider spread.
+ */
+export const keepLegacyMoves = (b: Bender): void => {
+  const old = legacyArenaLoadout(b.element, idSeed(b.id));
+  const learned = new Set(b.learned ?? []);
+  const moves = { ...(b.moves ?? {}) };
+  for (const slot of ABILITY_SLOTS) {
+    learned.add(old[slot]);
+    if (!moves[slot]) moves[slot] = old[slot];
+  }
+  b.learned = [...learned];
+  b.moves = moves;
 };
 
 /** Every move this bender can equip: the league staples, their natural set and anything learned. */

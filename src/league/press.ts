@@ -25,6 +25,12 @@ const WIN_HEADS = [
 ];
 const SWEEP_HEADS = ['WHITEWASH! {me} 3–0 {them}', '{them} DIDN\'T WIN A ROUND', 'TOTAL DOMINATION'];
 const CLOSE_WIN_HEADS = ['HEART ATTACK FINISH: {me} EDGE IT', 'BY A WHISKER!', 'DOWN TO THE WIRE — {me} HOLD ON'];
+const CLUTCH_HEADS = ['{hero} ALONE!', 'ONE AGAINST THE WORLD: {hero}', 'LAST ONE STANDING: {hero}', '{hero} REFUSES TO FALL'];
+const ARMY_HEADS = ['ONE-MAN ARMY! {hero} BEATS ALL THREE', '{hero} 1, {them} 3, {hero} WINS', 'THREE CAME, ONE STOOD: {hero}'];
+const CLUTCH_QUOTES = [
+  'I looked round and everyone was in the water. So I just kept going.', 'I didn\'t know I was alone until the crowd told me.',
+  'You don\'t think in that moment. You just bend.', 'My hands are still shaking. Write that down.',
+];
 const LOSS_HEADS = [
   '{me} FALL TO {them}', 'MISERY FOR {me}', '{them} TOO GOOD', 'BACK TO THE DRAWING BOARD',
   'FANS DEMAND ANSWERS', '{me} BLOWN AWAY',
@@ -40,15 +46,20 @@ const LOSS_QUOTES = [
 ];
 
 /** The match report for the player's game, with a headline and a quote. */
-export const fileMatchStory = (c: Career, fixture: Fixture, won: boolean, mine: number, theirs: number, mvpId?: string): void => {
+export const fileMatchStory = (c: Career, fixture: Fixture, won: boolean, mine: number, theirs: number, mvpId?: string, hero?: { id: string; army: boolean }): void => {
   const me = c.teams[c.playerTeam];
   const opp = c.teams[fixture.home === c.playerTeam ? fixture.away : fixture.home];
   const key = `${c.season}:${c.week}:${fixture.home}`;
   const heads = won ? (theirs === 0 ? SWEEP_HEADS : mine - theirs === 1 ? CLOSE_WIN_HEADS : WIN_HEADS) : LOSS_HEADS;
-  const headline = choose(key, heads).replace('{me}', me.mascot.toUpperCase()).replace('{them}', opp.mascot.toUpperCase());
+  // A round won alone is the story, whatever the score was.
+  const star = hero ? c.benders[hero.id] : undefined;
+  const pool = star ? (hero!.army ? ARMY_HEADS : CLUTCH_HEADS) : heads;
+  const headline = choose(key, pool).replaceAll('{hero}', star ? star.name.split(' ')[0].toUpperCase() : '')
+    .replace('{me}', me.mascot.toUpperCase()).replace('{them}', opp.mascot.toUpperCase());
   const mvp = mvpId ? c.benders[mvpId] : undefined;
   const mvpMine = mvp && me.roster.includes(mvp.id);
-  const quote = mvp ? `"${choose(key + 'q', mvpMine && won ? MVP_QUOTES : won ? LOSS_QUOTES : mvpMine ? LOSS_QUOTES : MVP_QUOTES)}" — ${display(mvp)}` : '';
+  const quote = star ? `"${choose(key + 'q', CLUTCH_QUOTES)}" — ${display(star)}`
+    : mvp ? `"${choose(key + 'q', mvpMine && won ? MVP_QUOTES : won ? LOSS_QUOTES : mvpMine ? LOSS_QUOTES : MVP_QUOTES)}" — ${display(mvp)}` : '';
   const stage = c.phase === 'playoffs' ? 'in the playoffs' : `in week ${c.week}`;
   const text = `${me.name} ${won ? 'beat' : 'lost to'} ${opp.name} ${mine}–${theirs} ${stage}.${mvp ? ` MVP: ${mvp.name}.` : ''} ${quote}`.trim();
   news(c, text, won ? 'good' : 'bad', 'match', headline);

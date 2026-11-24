@@ -202,6 +202,8 @@ export const applyMovement = (f: Fighter, cmd: InputCommand, dt: number, actionS
   let rate = wishLen > 0.01 ? FIGHTER.acceleration : FIGHTER.friction;
   // Airborne accel is reduced but not gutted, so a jump can still be steered.
   if (!f.grounded) rate *= FIGHTER.airAccelScale;
+  // Slick Deck: the ground gives less grip, so starts and stops both slide.
+  else rate *= f.traction ?? 1;
   const maxDelta = rate * dt;
 
   const dx = targetX - f.vel.x;

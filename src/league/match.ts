@@ -17,7 +17,8 @@ import { TICK_RATE, ticks, type WorldState } from '@/sim/types';
 import { createLeagueWorld } from '@/sim/world';
 import { createFighter, resetForRound } from '@/sim/fighter';
 import { step } from '@/sim/world';
-import { LEAGUE_MATCH, overtimeProgress, teamOf } from '@/sim/zones';
+import { LEAGUE_MATCH, overtimeProgress, reviveFighter, teamOf } from '@/sim/zones';
+import { HEAVY_KNOCKBACK, SURGE_CHI, VENUES, setUpVenue, tractionFor } from '@/sim/modifiers';
 import { benderOvr, effectiveStats, slotOf, synergyBonus, tierOf, toughnessOf } from './ratings';
 import { COUNTER_EDGE, familiarityBonus, fullTactics, inPlay, matchup, PLAYBOOKS, roleOf, ROLES, seatAggression, tacticalPersona, tacticalTier, type FullTactics, type Momentum } from './tactics';
 import { comboBonus, tg } from './traits';
@@ -66,6 +67,10 @@ export const LAST_STAND = {
  * sudden death (see sim/zones OVERTIME).
  */
 export const COMEBACK = {
+  /** Health a teammate comes Back In It with. Once per team per round. */
+  backInHp: 40,
+  /** Chance the first knockout of a 1v3 stand brings a teammate back, scaled by grit (0.6..1.15). */
+  backInChance: 0.3,
   wallUlt: 35, otPower: [1.1, 1.4] as [number, number],
   /** Two against three: the short-handed pair dig in. */
   rally: { power: 1.08, resist: 0.88, stability: 0.88 },
@@ -122,9 +127,12 @@ export interface BoxScore {
   parries: number;
   /** Rounds won on a Last Stand. */
   stands: number;
+  /** Of those, rounds won alone against all three (One-Man Army). */
+  armies: number;
 }
 
-export interface Commentary { tick: number; text: string; tone: 'hype' | 'funny' | 'info' | 'bad'; team?: number }
+/** `star`: a line the results screen always keeps, like a round won alone. */
+export interface Commentary { tick: number; text: string; tone: 'hype' | 'funny' | 'info' | 'bad'; team?: number; star?: boolean }
 
 /** `bond` is the starting three's understanding as a -1..1 edge (see league/squad). */
 export interface MatchSide { team: Team; lineup: Bender[]; bond?: number }
@@ -134,6 +142,8 @@ export interface MatchOptions {
   away: MatchSide;
   seed: number;
   playoffs?: boolean;
+  /** League tier whose venue this is played in (sim/modifiers VENUES). Unset: a bare deck. */
+  venue?: number;
   /** Fighter id the human drives, if any. */
   humanSeat?: number;
   /** Play-mode difficulty: sharpens or softens the rival bots' reactions, never their stats. */
@@ -150,11 +160,26 @@ const ELEMENT_WORD: Record<ElementId, string> = { fire: 'firebender', water: 'wa
 
 const pick = <T,>(rng: RngState, list: T[]): T => list[Math.floor(random(rng) * list.length)];
 
+/**
+ * A bender's fighting temperament: quirks first, then their strongest match
+ * trait, then a pick fixed by their id. It used to fall back on element, so
+ * every fire and air bender in the league zoned and the rest played the same
+ * balanced game: two opponents, endlessly repeated.
+ */
 const personaFor = (b: Bender): Personality => {
-  if (b.quirks.includes('hothead') || b.quirks.includes('showboat')) return PERSONALITIES.rushdown;
-  if (b.quirks.includes('zen')) return PERSONALITIES.zoner;
+  if (b.quirks.includes('hothead')) return PERSONALITIES.brawler;
+  if (b.quirks.includes('showboat')) return PERSONALITIES.rushdown;
+  if (b.quirks.includes('zen')) return PERSONALITIES.counter;
   if (b.quirks.includes('veteran')) return PERSONALITIES.trickster;
-  return b.element === 'air' || b.element === 'fire' ? PERSONALITIES.zoner : PERSONALITIES.balanced;
+  if (b.quirks.includes('iron') || b.quirks.includes('gymrat')) return PERSONALITIES.brawler;
+  if (tg(b, 'leader') >= 1) return PERSONALITIES.anchor;
+  if (tg(b, 'heavy') >= 1 || tg(b, 'closer') >= 1) return PERSONALITIES.hunter;
+  if (tg(b, 'nerves') >= 1) return PERSONALITIES.counter;
+  if (tg(b, 'eagle') >= 1) return PERSONALITIES.zoner;
+  let h = 2166136261;
+  for (let i = 0; i < b.id.length; i++) h = Math.imul(h ^ b.id.charCodeAt(i), 16777619);
+  const pool = ['balanced', 'balanced', 'zoner', 'rushdown', 'trickster', 'counter', 'hunter', 'anchor', 'brawler'];
+  return PERSONALITIES[pool[(h >>> 0) % pool.length]];
 };
 
 export class LeagueMatch {
@@ -177,6 +202,8 @@ export class LeagueMatch {
   private baseStability: number[] = [];
   /** Per seat: the Last Stand level reached this round. */
   private stand: number[] = [];
+  /** Back In It already used this round, per side. */
+  private backUsed = [false, false];
   /** Per seat: when the Last Stand surge runs dry, and how long it was given in all. */
   private standUntil: number[] = [];
   private standTotal: number[] = [];
@@ -203,6 +230,9 @@ export class LeagueMatch {
       ],
     });
     this.world.fighters.forEach((f, i) => { f.damageResistance = toughnessOf(this.benders[i]); this.stand[i] = 0; });
+    this.world.venue = options.venue;
+    setUpVenue(this.world);
+    for (const f of this.world.fighters) f.traction = tractionFor(this.world);
     this.basePower = this.world.fighters.map((f) => f.powerScale ?? 1);
     this.rng = createRng(seed ^ 0x5eed);
     this.bots = this.benders.map((b, i) => {
@@ -210,7 +240,7 @@ export class LeagueMatch {
       const team = i < home.lineup.length ? home.team : away.team;
       return new Bot(i, tierOf(b, stats[i], team.tactics), personaFor(b));
     });
-    this.box = this.benders.map((b) => ({ bender: b.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0 }));
+    this.box = this.benders.map((b) => ({ bender: b.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0, armies: 0 }));
     this.lastHitBy = this.benders.map(() => -1);
     this.nextTrip = this.benders.map(() => ticks(6 + random(this.rng) * 10));
     // Element synergies are coaching bonuses that are always on.
@@ -242,8 +272,8 @@ export class LeagueMatch {
 
   private nameOf(id: number): string { return this.benders[id].nickname || this.benders[id].name; }
   private teamOfFighter(id: number): number { return this.world.fighters[id].team ?? 0; }
-  private say(tick: number, text: string, tone: Commentary['tone'], team?: number): void {
-    this.feed.push({ tick, text, tone, team });
+  private say(tick: number, text: string, tone: Commentary['tone'], team?: number, star?: boolean): void {
+    this.feed.push({ tick, text, tone, team, star });
     if (this.feed.length > 80) this.feed.shift();
   }
 
@@ -318,6 +348,9 @@ export class LeagueMatch {
     });
     this.reactToStands();
     // Sudden death: every hit lands harder the longer overtime runs.
+    // The round condition: Heavy Hands shoves harder, Chi Surge refills faster.
+    const heavy = w.round.modifier === 'heavy' ? HEAVY_KNOCKBACK : 1;
+    const flow = w.round.modifier === 'chiSurge' ? SURGE_CHI : 1;
     const ot = w.round.overtime ? COMEBACK.otPower[0] + (COMEBACK.otPower[1] - COMEBACK.otPower[0]) * overtimeProgress(w) : 1;
     w.fighters.forEach((f, i) => {
       const b = this.benders[i];
@@ -345,8 +378,8 @@ export class LeagueMatch {
       f.powerScale = this.basePower[i] * clutch * trait * surge('power') * tired.power * cover.power * rally.power * ot;
       f.damageResistance = this.baseTough[i] * surge('resist') * tired.resist * cover.resist * rally.resist;
       f.speedScale = this.baseSpeed[i] * quick * surge('speed') * tired.speed;
-      f.chiRegenScale = this.baseRegen[i] * surge('chiRegen');
-      f.stability = this.baseStability[i] * surge('stability') * rally.stability;
+      f.chiRegenScale = this.baseRegen[i] * surge('chiRegen') * flow;
+      f.stability = this.baseStability[i] * surge('stability') * rally.stability * heavy;
       if (b.quirks.includes('cabbage') && w.tick >= this.nextTrip[i] && f.state === 'idle' && f.grounded) {
         this.nextTrip[i] = w.tick + ticks(7 + random(this.rng) * 12);
         if (random(this.rng) < 0.55) {
@@ -481,10 +514,12 @@ export class LeagueMatch {
           if (random(this.rng) < 0.25) this.say(w.tick, `Beautiful parry by ${this.nameOf(e.fighter)}!`, 'info', this.teamOfFighter(e.fighter));
           break;
         case 'roundStart':
+          if (e.number === 1 && w.venue !== undefined && VENUES[w.venue]) this.say(w.tick, `${VENUES[w.venue].name}: ${VENUES[w.venue].feature}`, 'info');
           this.adjustGamePlans();
           this.firstBlood = false;
           this.stand.fill(0);
           this.standUntil.fill(0);
+          this.backUsed = [false, false];
           this.backsToTheWall();
           this.roundKos = this.benders.map(() => 0);
           this.say(w.tick, e.clash ? `ELEMENT CLASH! The ${e.clash}benders settle it one on one!` : e.duel ? 'CHAMPIONS CLASH! No shared element, so the best bender on each side settles it one on one!' : `Round ${e.number} — FIGHT!`, 'hype');
@@ -500,12 +535,20 @@ export class LeagueMatch {
           this.say(w.tick, name ? `${name} take round ${w.round.number}!` : `Round ${w.round.number} is a dead heat!`, 'hype', e.winner ?? undefined);
           // A Last Stand that won the round goes in the book.
           w.fighters.forEach((f, i) => {
-            if (!this.stand[i] || e.winner === null || (f.team ?? 0) !== e.winner) return;
+            // Alone at the bell: a round won after a teammate came Back In It is a team round.
+            if (!this.stand[i] || e.winner === null || (f.team ?? 0) !== e.winner || f.state === 'down' || !this.aloneOnDeck(i)) return;
             this.box[i].stands += 1;
-            this.say(w.tick, pick(this.rng, [
-              `${this.nameOf(i)} did it ALONE! That Last Stand will be talked about for years!`,
-              `One bender, one round, one LEGEND. ${this.nameOf(i)}!`,
-            ]), 'hype', e.winner);
+            const army = this.stand[i] === 2;
+            if (army) this.box[i].armies += 1;
+            this.say(w.tick, army
+              ? pick(this.rng, [
+                `ONE-MAN ARMY! ${this.nameOf(i)} took on all three and won the round ALONE!`,
+                `One against three, and ${this.nameOf(i)} is the one still standing. ONE-MAN ARMY!`,
+              ])
+              : pick(this.rng, [
+                `${this.nameOf(i)} did it ALONE! That Last Stand will be talked about for years!`,
+                `One bender, one round, one LEGEND. ${this.nameOf(i)}!`,
+              ]), 'hype', e.winner, true);
           });
           break;
         }
@@ -546,6 +589,27 @@ export class LeagueMatch {
     const t = f.team ?? 0;
     const need = w.fighters.filter((o) => (o.team ?? 0) !== t && !o.benched && o.state !== 'down' && !o.falling).length;
     this.lastStands.push({ tick: w.tick, seat: i, level: this.stand[i] as 1 | 2, kind: 'extend', need });
+    // Back In It: the first knockout of a 1v3 stand drags a fallen teammate back out of
+    // the pool. Only the 1v3: anything more common and it stops being a moment.
+    // Rolled once per stand (the flag is spent either way), likelier for a bender with grit.
+    if (need > 0 && this.stand[i] === 2 && !this.backUsed[t]) {
+      this.backUsed[t] = true;
+      if (random(this.rng) >= COMEBACK.backInChance * this.gritOf(i)) return;
+      const j = w.fighters.findIndex((o) => (o.team ?? 0) === t && o !== f && !o.benched && o.state === 'down');
+      if (j >= 0) {
+        reviveFighter(w, w.fighters[j], i, COMEBACK.backInHp);
+        this.say(w.tick, pick(this.rng, [
+          `BACK IN IT! ${this.nameOf(i)}'s knockout drags ${this.nameOf(j)} back out of the water!`,
+          `${this.nameOf(j)} is climbing back onto the deck! ${this.nameOf(i)} is not alone any more!`,
+        ]), 'hype', t, true);
+      }
+    }
+  }
+
+  /** Whether `i` is the only one of their side still standing. */
+  private aloneOnDeck(i: number): boolean {
+    const t = this.world.fighters[i].team ?? 0;
+    return !this.world.fighters.some((o, j) => j !== i && (o.team ?? 0) === t && !o.benched && o.state !== 'down' && !o.falling);
   }
 
   /** Spots knockouts and damage milestones as they happen and calls the hot hands. */
@@ -604,7 +668,12 @@ export class LeagueMatch {
 
   /** Short highlight reel for the results screen, newest last. */
   highlights(limit = 6): Commentary[] {
-    return this.feed.filter((c) => c.tone === 'hype' || c.tone === 'funny').slice(-limit);
+    // Rounds won alone always make the reel; the rest fills in, newest last.
+    const pool = this.feed.filter((c) => c.tone === 'hype' || c.tone === 'funny');
+    const stars = pool.filter((c) => c.star).slice(-limit);
+    const room = limit - stars.length;
+    const rest = room > 0 ? pool.filter((c) => !c.star).slice(-room) : [];
+    return [...stars, ...rest].sort((a, b) => a.tick - b.tick);
   }
 
   describeElement(e: ElementId): string { return ELEMENT_WORD[e]; }
@@ -846,7 +915,7 @@ export class LeagueMatch {
     f.damageResistance = toughnessOf(bender);
     this.world.fighters[seat] = f;
     this.benched.push(this.box[seat]);
-    this.box[seat] = { bender: bender.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0 };
+    this.box[seat] = { bender: bender.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0, armies: 0 };
     this.benders[seat] = bender;
     if (this.bots[seat]) this.bots[seat] = new Bot(seat, tierOf(bender, effectiveStats(bender), this.sideOf(f.team ?? 0).team.tactics), personaFor(bender));
     this.rebuildSeat(seat);

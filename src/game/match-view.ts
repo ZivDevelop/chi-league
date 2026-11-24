@@ -15,12 +15,13 @@ import { Director } from './director';
 import { announcer, benderClip, teamClip, type Clip } from '@/audio/announcer';
 import { FighterView } from '@/render/fighter-view';
 import { clearActions } from '@/sim/input-buffer';
-import { TICK_DT, TICK_RATE, ticks, type SimEvent, type WorldState } from '@/sim/types';
+import { TICK_DT, TICK_RATE, ticks, type Fighter, type SimEvent, type WorldState } from '@/sim/types';
 import { nearestEnemy, step } from '@/sim/world';
 import { Vfx } from '@/render/vfx';
 import { BUTTON, emptyCommand } from '@/input/command';
 import { dirToYaw, yawToDir } from '@/sim/vec';
 import { LEAGUE_MATCH, SPLASH_DEPTH, territory, zoneLine } from '@/sim/zones';
+import { MODIFIERS } from '@/sim/modifiers';
 import type { LeagueMatch, PepTalk, TeamCall } from '@/league/match';
 import type { PreviewCard } from '@/league/preview';
 import { LAST_STAND, PEP_TALKS } from '@/league/match';
@@ -40,6 +41,17 @@ import { capture, restore, type MatchSnapshot } from '@/net/snapshot';
 
 /** Online: how far the screen may run ahead of the agreed frames before it waits. */
 const MAX_PRED = 50;
+
+/** One recorded tick of the round, for the clutch replay. */
+interface TapeFrame {
+  tick: number;
+  fighters: Fighter[];
+  projectiles: WorldState['projectiles'];
+  hazards: WorldState['hazards'];
+  obstacles: WorldState['obstacles'];
+}
+/** The clutch replay: how much play is kept, how much is shown, and how slowly. */
+const REPLAY = { tape: 4, seconds: 3.2, speed: 0.55 } as const;
 
 /** Whether the commentary feed shows four lines or two; kept between matches. */
 let feedOpen = false;
@@ -190,6 +202,10 @@ export class MatchView implements FrameOwner {
   private camLift = 0;
   /** The sim clock waits for the Final Round intro to finish. */
   private holdUntil = 0;
+  /** The last few seconds of play, oldest first: the clutch replay is cut from this. */
+  private tape: TapeFrame[] = [];
+  /** A clutch round's replay: queued at the round win, playing from `at`. */
+  private replay: { frames: TapeFrame[]; hero: number; at: number; t: number; el?: HTMLElement; off?: () => void } | null = null;
   /** Online: per fighter, how far the screen still shows them from where a rollback moved them; fades out. */
   private readonly drift: { x: number; z: number }[] = [];
 
@@ -624,9 +640,14 @@ export class MatchView implements FrameOwner {
       const tone = ours ? 'good' : 'bad';
       this.views[s.seat].lastStand = true;
       if (s.kind === 'extend') {
-        this.banner(s.need ? `+${LAST_STAND.perKo}s` : 'CLEARED!', tone, s.need ? `${who} feeds the surge · ${goal}` : '');
-        this.engine.stage.cheer(1);
+        // The round-winning knockout: the clutch payoff takes it from here.
+        if (!s.need) continue;
+        // Each knockout inside the stand gets a bigger call than the last.
+        this.banner(s.need === 1 ? 'ONE LEFT!' : s.need === 2 ? 'TWO TO GO!' : `${s.need} TO GO`, tone, `${who} · +${LAST_STAND.perKo}s on the surge`);
+        announcer.say([s.need === 1 ? this.oneOf<Clip>('oh_my', 'damn') : this.oneOf<Clip>('what_a_play', 'wtf')], 3);
+        this.engine.stage.cheer(1 + (3 - s.need) * 0.3);
         this.engine.sfx.standSurge();
+        if (!this.opts.net) this.slowMo(elapsed, 0.5, 0.4);
         continue;
       }
       if (s.kind === 'spent') {
@@ -658,7 +679,7 @@ export class MatchView implements FrameOwner {
       const beat = Math.ceil(st.left);
       if (st.left > 0 && beat <= 3 && beat !== this.lastBeat[i]) { this.lastBeat[i] = beat; this.engine.sfx.heartbeat(); }
     });
-    if (surging !== this.surgeMusic) { this.surgeMusic = surging; this.engine.sfx.setSurge(surging); }
+    if (surging !== this.surgeMusic) { this.surgeMusic = surging; this.engine.sfx.setSurge(surging); this.hud.classList.toggle('stand-live', surging); }
   }
 
   private banner(text: string, tone: 'good' | 'bad' | '' = '', small = ''): void {
@@ -1354,6 +1375,7 @@ export class MatchView implements FrameOwner {
     // Undo last frame's platform lift so the camera rigs smooth from where they left it.
     engine.camera.camera.position.y -= this.camLift;
     this.camLift = 0;
+    if (this.replay && elapsed >= this.replay.at) { this.playReplay(dt, elapsed); return; }
     // Knocked out for the round: the broadcast cameras take over until the next round starts.
     const spectating = human !== undefined && w.fighters[human].state === 'down';
     if (spectating !== this.spectating) { this.spectating = spectating; document.getElementById('hud')?.classList.toggle('spectating', spectating); if (spectating) this.banner('SPECTATING', 'bad', 'You are out. Back in next round.'); else this.leaveBroadcast(); }
@@ -1383,7 +1405,7 @@ export class MatchView implements FrameOwner {
         if (net && this.predTick - this.netTick >= MAX_PRED) { waiting = true; this.accumulator = Math.min(this.accumulator, TICK_DT); break; }
         w.fighters.forEach((f, i) => { this.previous[i].x = f.pos.x; this.previous[i].z = f.pos.z; });
         if (net) this.netStep(net);
-        else this.match.tick(this.sampleHuman());
+        else { this.match.tick(this.sampleHuman()); this.record(); }
         engine.vfx.consume(w, w.events, (id) => {
           // Effects are lifted with the platform as a whole; hand back deck height.
           const p = this.views[id].emissionPoint(w, w.fighters[id]);
@@ -1399,7 +1421,7 @@ export class MatchView implements FrameOwner {
       this.lookAhead(elapsed);
     }
 
-    if ((net ? this.confirmedDone : this.match.done) && !this.concluded) {
+    if ((net ? this.confirmedDone : this.match.done) && !this.concluded && !this.replay) {
       this.concluded = true;
       setTimeout(() => this.finish(), 2600);
     }
@@ -1630,7 +1652,7 @@ export class MatchView implements FrameOwner {
     if (!ot) this.hud.classList.remove('overtime');
     if (r.phase === 'fight' && secs === 10 && this.calledTen !== r.number) { this.calledTen = r.number; announcer.say(['ten'], 2); }
     if (r.phase === 'fight' && secs > 12 && !this.paused) this.closeBattleFiller();
-    this.els.round.textContent = r.phase === 'matchOver' ? 'FULL TIME' : ot ? 'SUDDEN DEATH' : this.hud.classList.contains('final-round') ? 'FINAL ROUND' : `ROUND ${r.number}`;
+    this.els.round.textContent = r.phase === 'matchOver' ? 'FULL TIME' : ot ? 'SUDDEN DEATH' : this.hud.classList.contains('final-round') ? 'FINAL ROUND' : `ROUND ${r.number}${r.modifier ? ` · ${MODIFIERS[r.modifier].name.toUpperCase()}` : ''}`;
     const wins = r.teamWins ?? [0, 0];
     const pip = (n: number) => [0, 1, 2].map((k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
     const p0 = pip(wins[0]); const p1 = pip(wins[1]);
@@ -1802,6 +1824,19 @@ export class MatchView implements FrameOwner {
             this.aimOnRespawn = false;
           }
           break;
+        case 'backInIt': {
+          // A Last Stand knockout pulled a teammate out of the pool: the numbers are even again.
+          const f = w.fighters[e.fighter];
+          this.previous[e.fighter] = { x: f.pos.x, z: f.pos.z };
+          this.views[e.fighter].snapTo(f.pos.x, f.pos.z);
+          const ours = (f.team ?? 0) === mine;
+          this.banner('BACK IN IT!', ours ? 'good' : 'bad', `${short(this.match.benders[e.by]).toUpperCase()} drags ${short(this.match.benders[e.fighter]).toUpperCase()} back onto the deck`);
+          announcer.say(['back_in_it'], 4);
+          stage.cheer(1.4);
+          this.engine.sfx.standSurge();
+          this.floater(f.pos.x, f.pos.z, 3, 'BACK IN IT', ours ? 'mine' : '', 22);
+          break;
+        }
         case 'zonePush': {
           const f = w.fighters[e.fighter];
           this.floater(f.pos.x, f.pos.z, 3, `ZONE ${e.zone}`, (f.team ?? 0) !== mine ? 'mine' : '', 18);
@@ -1880,6 +1915,7 @@ export class MatchView implements FrameOwner {
         }
         case 'roundStart':
           sfx.roundStart();
+          this.tape.length = 0;
           if (e.number === 1) { this.starSeat = this.findStar(); if (this.starSeat >= 0) setTimeout(() => { if (!this.disposed) announcer.say(['star_watch', ...this.elVo(this.starSeat)], 1); }, 4500); }
           this.calledOut.clear();
           if (e.clash || e.duel) {
@@ -1890,18 +1926,26 @@ export class MatchView implements FrameOwner {
           this.director.cue('intro', 0, 3, elapsed);
           announcer.say([`r${Math.min(5, e.number)}`, 'ready', 'bend'], 3);
           this.banner(`Round ${e.number}`, '', this.roundSubtitle());
-          setTimeout(() => { if (!this.paused && !this.disposed) this.banner('BEND!', 'good'); }, 1000);
+          {
+            // A round condition gets its own beat before the fight, so nobody
+            // walks into a crosswind wondering why their shots miss.
+            const mod = this.world.round.modifier ? MODIFIERS[this.world.round.modifier] : null;
+            if (mod) setTimeout(() => { if (!this.paused && !this.disposed) this.banner(mod.name.toUpperCase(), '', mod.blurb); }, 700);
+            setTimeout(() => { if (!this.paused && !this.disposed) this.banner('BEND!', 'good', mod ? mod.name : ''); }, mod ? 1500 : 1000);
+          }
           break;
         case 'roundEnd': {
+          // Won alone on a Last Stand: the clutch payoff takes over the round-end beat.
+          const hero = this.clutchHero(e.winner);
           sfx.ko();
           stage.cheer(1);
-          this.slowMo(elapsed, IMPACT.koSlowSeconds, IMPACT.koSlowScale);
+          if (hero < 0) this.slowMo(elapsed, IMPACT.koSlowSeconds, IMPACT.koSlowScale);
           {
             const winners = w.fighters.map((f, i) => ({ f, i })).filter(({ f }) => e.winner !== null && (f.team ?? 0) === e.winner && f.state !== 'down');
             const star = winners[Math.floor(Math.random() * winners.length)]?.i ?? this.actionFocus;
-            this.director.cue('roundEnd', star, star, elapsed);
+            if (hero < 0) this.director.cue('roundEnd', star, star, elapsed);
             const wins = w.round.teamWins ?? [0, 0];
-            if (e.winner === null) announcer.say(['draw'], 3);
+            if (hero >= 0) { /* the clutch call has the mic */ } else if (e.winner === null) announcer.say(['draw'], 3);
             else if (wins[e.winner] < 3) {
               // Levelling the series after dropping round one is a comeback call.
               const levelled = this.lostRound[e.winner] && wins[e.winner] === wins[1 - e.winner];
@@ -1909,7 +1953,8 @@ export class MatchView implements FrameOwner {
             }
             if (e.winner !== null) this.lostRound[1 - e.winner] = true;
           }
-          if (e.winner === null) this.banner('Draw', '', 'Nobody takes the round');
+          if (hero >= 0) this.clutchWin(hero, elapsed);
+          else if (e.winner === null) this.banner('Draw', '', 'Nobody takes the round');
           else this.banner(e.winner === mine ? 'Round won!' : 'Round lost', e.winner === mine ? 'good' : 'bad');
           // Two rounds each: hold the clock and let the coach pick who goes into the ring.
           // Online the picks were settled when the match was built (each side's first human).
@@ -1993,6 +2038,113 @@ export class MatchView implements FrameOwner {
     }, INTRO * 1000);
   }
 
+  /** The bender who just won the round alone on a Last Stand, or -1. */
+  private clutchHero(winner: number | null): number {
+    if (winner === null || this.world.round.ring) return -1;
+    const up = (f: Fighter) => (f.team ?? 0) === winner && !f.benched && f.state !== 'down' && !f.falling;
+    // Alone at the bell: after a Back In It, the round belongs to the team.
+    if (this.world.fighters.filter(up).length !== 1) return -1;
+    return this.world.fighters.findIndex((f, i) => up(f) && !!this.match.standOf(i));
+  }
+
+  /**
+   * A round won alone. This is what the match will be remembered for, so it
+   * gets everything: its own banner and call, the crowd on its feet, a long
+   * slow beat on the hero, then the deciding seconds again from the hero cam.
+   * Online the sim cannot wait for anyone, so there the replay is skipped.
+   */
+  private clutchWin(hero: number, elapsed: number): void {
+    const level = this.match.standOf(hero)?.level ?? 1;
+    const f = this.world.fighters[hero];
+    const ours = (f.team ?? 0) === this.opts.mine;
+    const who = short(this.match.benders[hero]).toUpperCase();
+    this.banner(level === 2 ? 'ONE-MAN ARMY' : 'CLUTCH!', ours ? 'good' : 'bad', `${who} wins it alone · 1 vs ${level + 1}`);
+    announcer.say([this.oneOf<Clip>('holy', 'unbelievable'), ...this.elVo(hero), level === 2 ? 'one_man_army' : 'game_of_life', 'crowd'], 5);
+    this.engine.stage.cheer(level === 2 ? 2 : 1.6);
+    this.engine.sfx.standSurge();
+    this.hud.classList.remove('clutch-flash'); void this.hud.offsetWidth; this.hud.classList.add('clutch-flash');
+    this.director.cue('clutch', hero, hero, elapsed);
+    if (this.opts.net) return;
+    this.slowMo(elapsed, 1.6, 0.2);
+    const frames = this.tape.slice(-ticks(REPLAY.seconds));
+    if (frames.length > ticks(1)) this.replay = { frames, hero, at: elapsed + 1.7, t: 0 };
+  }
+
+  /** Keeps the last few seconds of the round for the replay. Offline only. */
+  private record(): void {
+    const w = this.world;
+    if (w.round.phase !== 'fight' && !w.events.some((e) => e.type === 'roundEnd')) return;
+    this.tape.push({ tick: w.tick, fighters: structuredClone(w.fighters), projectiles: structuredClone(w.projectiles), hazards: structuredClone(w.hazards), obstacles: structuredClone(w.obstacles) });
+    const keep = ticks(REPLAY.tape);
+    if (this.tape.length > keep) this.tape.splice(0, this.tape.length - keep);
+  }
+
+  /**
+   * Plays the tape back in slow motion. The sim stays parked on the round
+   * break; the views and effects are fed a stand-in world built from the
+   * recorded frames, so nothing in the renderer needs to know it is a replay.
+   */
+  private playReplay(dt: number, elapsed: number): void {
+    const rp = this.replay!;
+    if (!rp.el) {
+      rp.el = h('div.replay-tag', null, h('b', null, 'REPLAY'), h('span', null, 'Click or press any key to skip'));
+      this.hud.append(rp.el);
+      this.els.letterbox.classList.add('on');
+      const skip = (ev: Event) => { ev.stopPropagation(); rp.t = Infinity; };
+      window.addEventListener('keydown', skip, true);
+      window.addEventListener('pointerdown', skip, true);
+      rp.off = () => { window.removeEventListener('keydown', skip, true); window.removeEventListener('pointerdown', skip, true); };
+    }
+    if (!this.paused) rp.t += dt * REPLAY.speed;
+    const at = rp.t * TICK_RATE;
+    const i0 = Math.floor(at);
+    if (!(i0 < rp.frames.length - 1)) { this.endReplay(elapsed); return; }
+    const a = at - i0;
+    const f0 = rp.frames[i0];
+    const f1 = rp.frames[i0 + 1];
+    const ghost = Object.create(this.world) as WorldState;
+    Object.assign(ghost, { tick: f0.tick, fighters: f0.fighters, projectiles: f0.projectiles, hazards: f0.hazards, obstacles: f0.obstacles, hitstop: 0 });
+    const slow = this.paused ? 0 : dt * REPLAY.speed;
+    f0.fighters.forEach((f, i) => {
+      const n = f1.fighters[i];
+      this.views[i].group.visible = !f.benched;
+      this.views[i].sync(ghost, f, f.pos.x + (n.pos.x - f.pos.x) * a, f.pos.z + (n.pos.z - f.pos.z) * a, slow, elapsed, this.paused ? 0 : a);
+    });
+    // The hero cam: low and close, framing the hero and whoever they were finishing.
+    const hf = f0.fighters[rp.hero];
+    let foe: Fighter | undefined; let best = Infinity;
+    for (const o of f0.fighters) {
+      if ((o.team ?? 0) === (hf.team ?? 0) || o.benched) continue;
+      const d = Math.hypot(o.pos.x - hf.pos.x, o.pos.z - hf.pos.z);
+      if (d < best) { best = d; foe = o; }
+    }
+    const near = foe !== undefined && best < 14;
+    const mx = near ? (hf.pos.x + foe!.pos.x) / 2 : hf.pos.x;
+    const mz = near ? (hf.pos.z + foe!.pos.z) / 2 : hf.pos.z;
+    const ang = rp.hero * 1.7 + rp.t * 0.35;
+    const r = 6 + (near ? best : 0) * 0.6;
+    const lift = Math.max(0, hf.y) * 0.5;
+    const P = new THREE.Vector3(mx + Math.cos(ang) * r, 1.6 + lift, mz + Math.sin(ang) * r);
+    const L = new THREE.Vector3(mx, 1.2 + lift, mz);
+    if (i0 === 0) { this.camPos.copy(P); this.camLook.copy(L); }
+    else { this.camPos.lerp(P, 1 - Math.exp(-4 * dt)); this.camLook.lerp(L, 1 - Math.exp(-6 * dt)); }
+    this.setFov(42);
+    this.applyCamera(elapsed, dt);
+    this.engine.vfx.update(ghost, slow, elapsed);
+  }
+
+  private endReplay(elapsed: number): void {
+    const rp = this.replay;
+    if (!rp) return;
+    rp.off?.();
+    rp.el?.remove();
+    this.els.letterbox.classList.remove('on');
+    this.replay = null;
+    this.accumulator = 0;
+    // Back to the live picture: the views re-sync next frame, the effects now.
+    this.engine.vfx.update(this.world, 0, elapsed);
+  }
+
   private roundSubtitle(): string {
     const wins = this.world.round.teamWins ?? [0, 0];
     if (wins[0] === 2 && wins[1] === 2) return 'DECIDER';
@@ -2014,6 +2166,7 @@ export class MatchView implements FrameOwner {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.replay?.off?.();
     this.closeModal?.();
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('pointerdown', this.onPress);

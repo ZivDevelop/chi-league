@@ -11,6 +11,7 @@ import { ensureTree } from './tree';
 import { ensureContracts } from './contracts';
 import { ensureMarket } from './market';
 import { ensureSquad } from './squad';
+import { keepLegacyMoves } from './ratings';
 
 const CAREER_KEY = 'chi-league.career';
 const SETTINGS_KEY = 'chi-league.settings';
@@ -33,7 +34,14 @@ export const loadCareer = (): Career | null => {
   }
 };
 
-const withTree = (c: Career): Career => { ensureTree(c); ensureContracts(c); ensureMarket(c); ensureSquad(c); ensureBoard(c); ensureHistory(c); return c; };
+/** One-time: benders from before the moveset change keep the moves they arrived with. */
+const keepMoves = (c: Career): void => {
+  if ((c.movesVersion ?? 1) >= 2) return;
+  for (const b of Object.values(c.benders)) keepLegacyMoves(b);
+  c.movesVersion = 2;
+};
+
+const withTree = (c: Career): Career => { keepMoves(c); ensureTree(c); ensureContracts(c); ensureMarket(c); ensureSquad(c); ensureBoard(c); ensureHistory(c); return c; };
 
 /** Brings club names in older saves up to the current mascot list, news included. */
 const renameMascots = (c: Career): Career => {

@@ -53,6 +53,8 @@ export interface Bender {
     damage?: number; taken?: number; parries?: number; ringOuts?: number; ratingSum?: number; rated?: number;
     /** Rounds won alone on a Last Stand. */
     stands?: number;
+    /** Of those, rounds won alone against all three. */
+    armies?: number;
     best?: MatchLine;
     /** The most recent matches, newest first (capped). */
     log?: MatchLine[];
@@ -194,12 +196,16 @@ export interface MatchLine {
   season: number; week: number; opponent: string; won: boolean; score: string;
   damage: number; taken: number; knockouts: number; pushes: number; parries: number; ringOuts: number;
   rating: number; mvp: boolean;
+  /** Rounds won alone on a Last Stand, and how many of those were 1 vs 3. Missing on older lines. */
+  stands?: number; armies?: number;
 }
 
 export interface LastMatch { opponent: string; won: boolean; mine: number; theirs: number; mvp?: string; season: number; week: number }
 
 export interface Career {
   version: 1;
+  /** 2 = benders roll from the wider moveset spread. Older saves are migrated on load (save.ts). */
+  movesVersion?: number;
   seed: number;
   rng: { seed: number };
   season: number;
@@ -263,9 +269,9 @@ export interface Career {
   records?: Partial<Record<RecordId, ClubRecord>>;
 }
 
-export type AwardId = 'mvp' | 'rookie' | 'striker' | 'wall';
+export type AwardId = 'mvp' | 'rookie' | 'striker' | 'wall' | 'clutch';
 export interface Award { id: AwardId; bender: string; name: string; team: string; mine: boolean; value: string }
-export type RecordId = 'rating' | 'kosMatch' | 'kosSeason' | 'streak' | 'winsSeason' | 'sweep';
+export type RecordId = 'rating' | 'kosMatch' | 'kosSeason' | 'streak' | 'winsSeason' | 'sweep' | 'standsSeason';
 export interface ClubRecord { value: number; text: string; season: number; bender?: string }
 export interface SeasonEntry {
   season: number; tier: number; pos: number; moved: 'up' | 'down' | null;

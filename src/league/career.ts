@@ -36,6 +36,7 @@ export const newCareer = (seed: number, club: { city?: string; mascot?: string }
   const mascot = club.mascot?.trim() || PLAYER_NAMES.mascot;
   const c: Career = {
     version: 1,
+    movesVersion: 2,
     seed,
     rng: { seed: seed >>> 0 },
     season: 1,
@@ -233,7 +234,7 @@ export interface MatchReport {
   awayRounds: number;
   winner: 'home' | 'away';
   mvp?: string;
-  box: { bender: string; damage: number; taken?: number; knockouts: number; pushes: number; parries: number; ringOuts?: number; stands?: number }[];
+  box: { bender: string; damage: number; taken?: number; knockouts: number; pushes: number; parries: number; ringOuts?: number; stands?: number; armies?: number }[];
   played: 'live' | 'watched' | 'sim';
   highlights: string[];
 }
@@ -302,7 +303,7 @@ export const display = (b: Bender): string => (b.nickname ? `"${b.nickname}"` : 
  */
 export const matchRating = (line: MatchReport['box'][number], avgDamage: number, won: boolean, mvp: boolean): number => {
   const r = 3.2 + 2.2 * (line.damage / Math.max(1, avgDamage)) + line.knockouts * 0.9 + line.pushes * 0.15 + line.parries * 0.1
-    - (line.ringOuts ?? 0) * 0.6 + (won ? 0.6 : 0) + (mvp ? 0.6 : 0);
+    - (line.ringOuts ?? 0) * 0.6 + (won ? 0.6 : 0) + (mvp ? 0.6 : 0) + (line.stands ?? 0) * 0.8 + (line.armies ?? 0) * 0.5;
   return Math.round(Math.max(0, Math.min(10, r)) * 10) / 10;
 };
 
@@ -321,7 +322,7 @@ const logMatchLine = (c: Career, b: Bender, fixture: Fixture, report: MatchRepor
     season: c.season, week: c.week, opponent: c.teams[home ? fixture.away : fixture.home]?.name ?? '?', won,
     score: home ? `${report.homeRounds}–${report.awayRounds}` : `${report.awayRounds}–${report.homeRounds}`,
     damage: line.damage, taken: line.taken ?? 0, knockouts: line.knockouts, pushes: line.pushes, parries: line.parries, ringOuts: line.ringOuts ?? 0,
-    rating, mvp,
+    rating, mvp, stands: line.stands ?? 0, armies: line.armies ?? 0,
   };
   if (!k.best || rating > k.best.rating) k.best = entry;
   k.log = [entry, ...(k.log ?? [])].slice(0, 20);
@@ -387,9 +388,13 @@ export const recordPlayerMatch = (c: Career, fixture: Fixture, report: MatchRepo
     if (line) logMatchLine(c, b, fixture, report, line, won, mvp);
     // Winning a round alone is the stuff of legend: a story, a lift in mood, and a little extra for the Clutch.
     const stands = line?.stands ?? 0;
+    const armies = line?.armies ?? 0;
     if (stands) {
       b.career.stands = (b.career.stands ?? 0) + stands;
-      news(c, `${display(b)} won a round ALONE against ${c.teams[home ? fixture.away : fixture.home].name}. The Gazette is calling it the Last Stand of the season.`, 'good', 'club', 'LAST STAND HERO');
+      b.career.armies = (b.career.armies ?? 0) + armies;
+      const opp = c.teams[home ? fixture.away : fixture.home].name;
+      if (armies) news(c, `${display(b)} beat all three of ${opp} ALONE to win a round. Nobody in the stands will forget it.`, 'good', 'club', 'ONE-MAN ARMY');
+      else news(c, `${display(b)} won a round ALONE against ${opp}. The Gazette is calling it the Last Stand of the season.`, 'good', 'club', 'LAST STAND HERO');
     }
     const xp = Math.round(25 + (won ? 20 : 0) + (mvp ? 25 : 0) + (line ? line.knockouts * 8 + line.pushes * 3 : 0) + stands * 15);
     rewards.push({ kind: 'xp', label: `${display(b)}${mvp ? ' — MVP!' : ''}`, amount: xp, bender: b.id, good: true });
@@ -401,6 +406,15 @@ export const recordPlayerMatch = (c: Career, fixture: Fixture, report: MatchRepo
       b.injuredWeeks = 1 + Math.floor(rand(c) * 3);
       rewards.push({ kind: 'injury', label: `${display(b)} ${pick(c, INJURIES)} (${b.injuredWeeks} wk)`, bender: b.id, good: false });
     }
+  }
+  // The other side's heroes go in their books too, and it stings.
+  for (const id of c.teams[home ? fixture.away : fixture.home].roster) {
+    const line = report.box.find((x) => x.bender === id);
+    const b = c.benders[id];
+    if (!b || !line?.stands) continue;
+    b.career.stands = (b.career.stands ?? 0) + line.stands;
+    b.career.armies = (b.career.armies ?? 0) + (line.armies ?? 0);
+    news(c, `${display(b)} won a round alone against us${line.armies ? ', all three of us' : ''}. The dressing room is very quiet.`, 'bad', 'match', line.armies ? 'ONE-MAN ARMY STUNS US' : 'BEATEN BY ONE');
   }
   squadAfterMatch(c, won);
   recordsAfterMatch(c, fixture, report, won);
@@ -435,7 +449,9 @@ export const recordPlayerMatch = (c: Career, fixture: Fixture, report: MatchRepo
   }
   const me = home ? report.homeRounds : report.awayRounds;
   const them = home ? report.awayRounds : report.homeRounds;
-  fileMatchStory(c, fixture, won, me, them, report.mvp);
+  const hero = [...report.box].filter((x) => lineup.some((b) => b.id === x.bender) && x.stands)
+    .sort((a, b) => (b.armies ?? 0) - (a.armies ?? 0) || (b.stands ?? 0) - (a.stands ?? 0))[0];
+  fileMatchStory(c, fixture, won, me, them, report.mvp, hero && { id: hero.bender, army: !!hero.armies });
   return rewards;
 };
 

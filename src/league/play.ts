@@ -23,6 +23,7 @@ export const buildMatch = (c: Career, f: Fixture, humanSeat?: number, difficulty
     away: side(away),
     seed: fixtureSeed(c, f),
     playoffs: c.phase === 'playoffs',
+    venue: c.tier,
     humanSeat,
     difficulty,
   });
@@ -36,7 +37,7 @@ export const reportOf = (m: LeagueMatch, played: MatchReport['played']): MatchRe
     awayRounds: wins[1],
     winner,
     mvp: m.mvp(),
-    box: [...m.box, ...m.benched].map((b) => ({ bender: b.bender, damage: Math.round(b.damage), taken: Math.round(b.taken), knockouts: b.knockouts, pushes: b.pushes, parries: b.parries, ringOuts: b.ringOuts, stands: b.stands })),
+    box: [...m.box, ...m.benched].map((b) => ({ bender: b.bender, damage: Math.round(b.damage), taken: Math.round(b.taken), knockouts: b.knockouts, pushes: b.pushes, parries: b.parries, ringOuts: b.ringOuts, stands: b.stands, armies: b.armies })),
     played,
     highlights: m.highlights().map((h) => h.text),
   };
