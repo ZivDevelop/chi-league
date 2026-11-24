@@ -9,9 +9,19 @@
  */
 import * as THREE from 'three';
 import { fire, paletteOf } from '../materials';
+import { flashLight, glints, mist, shockRing, spray } from './emitters';
+import { BLEND, RAMP, SPRITE } from '../particles';
 import { setOpacity, type AbilityEffects, type EffectContext } from './types';
 
 const WATER = paletteOf('water');
+const FROST = 0xeaf8ff;
+const tmp = new THREE.Vector3();
+
+/** Ice that is lit like a solid, not a glowing additive shape. */
+const ice = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({
+  color: 0xcbeaf7, emissive: 0x1d4a66, emissiveIntensity: 0.6,
+  roughness: 0.12, metalness: 0.05, transparent: true, opacity: 0.85, envMapIntensity: 1.6,
+});
 
 /* ------------------------------------------------------------------ */
 
@@ -64,7 +74,16 @@ const waterWhip = (
     material.opacity=0.55*(1-k);
   };
   animate(group,0,0);ctx.push(group,0.36,animate);
-  ctx.embers(e.from.x,e.height+1.2,e.from.z,8,3,0.4,WATER.spark);
+  // Water flung off the length of the arm as it cracks: droplets thrown along
+  // the swing, heaviest at the tip, with a little mist hanging behind.
+  for (let i = 1; i <= 6; i++) {
+    const u = i / 6;
+    const a = e.yaw + (u - 0.5) * e.halfAngle * 1.5;
+    const r = e.range * u;
+    const px = e.from.x + Math.sin(a) * r, pz = e.from.z - Math.cos(a) * r;
+    tmp.set(Math.cos(a), 0.35, Math.sin(a)).normalize();
+    spray(ctx.particles, px, e.height + 1.2, pz, Math.round(3 + u * 6), 3 + u * 4, WATER.spark, { dir: tmp, spread: 0.6, size: 0.07, mist: i % 2 });
+  }
 };
 
 /**
@@ -83,7 +102,7 @@ const riptide = (ctx: EffectContext, e: { pos: { x: number; z: number }; radius:
     const a = (i / 7) * Math.PI * 2;
     const surge = new THREE.Mesh(
       new THREE.CylinderGeometry(e.radius * 0.42, e.radius * 0.42, 1.0, 10, 1, true, Math.PI - 0.55, 1.1),
-      fire(i % 2 ? WATER.mid : WATER.glow, 0.45),
+      fire(i % 2 ? WATER.mid : WATER.glow, 0.22),
     );
     surge.rotation.y = a;
     surge.position.y = 0.5;
@@ -122,7 +141,15 @@ const riptide = (ctx: EffectContext, e: { pos: { x: number; z: number }; radius:
     obj.rotation.y += dt * 1.4;
   });
 
-  ctx.embers(e.pos.x, 0.4, e.pos.z, 24, 4, 0.9, WATER.spark);
+  // Spray dragged across the deck toward the caster, and foam hanging low.
+  for (let i = 0; i < 10; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = e.radius * (0.6 + Math.random() * 0.4);
+    tmp.set(-Math.cos(a), 0.25, -Math.sin(a)).normalize();
+    spray(ctx.particles, e.pos.x + Math.cos(a) * r, 0.2, e.pos.z + Math.sin(a) * r, 5, e.radius * 1.6, WATER.spark, { dir: tmp, spread: 0.3, size: 0.08, life: 0.6, mist: 1 });
+  }
+  mist(ctx.particles, e.pos.x, 0.15, e.pos.z, 10, e.radius * 0.5, 0xd8f6ff, 0.4, 1.4, 1.2);
+  glints(ctx.particles, e.pos.x, 0.5, e.pos.z, 10, 3);
 };
 
 /**
@@ -137,13 +164,20 @@ const frostNova = (ctx: EffectContext, e: { pos: { x: number; z: number }; radiu
   // The freezing wave itself, expanding to the ability's true radius.
   const ringGeo = new THREE.RingGeometry(0.85, 1.2, 44);
   ringGeo.rotateX(-Math.PI / 2);
-  const ring = new THREE.Mesh(ringGeo, fire(WATER.core, 0.85));
+  const ring = new THREE.Mesh(ringGeo, fire(WATER.core, 0.45));
   ring.position.set(e.pos.x, 0.06, e.pos.z);
   ctx.push(ring, 0.5, (obj, _dt, k) => {
     const eased = 1 - Math.pow(1 - k, 2.4);
     obj.scale.setScalar((e.radius * eased) / 1.05);
-    setOpacity(obj, (1 - k) * 0.85);
+    setOpacity(obj, (1 - k) * 0.45);
   });
+  // Frost breath rolling out along the deck with the wave, and a cold flash.
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    mist(ctx.particles, e.pos.x + Math.cos(a) * e.radius * 0.3, 0.15, e.pos.z + Math.sin(a) * e.radius * 0.3, 2, 0.3, FROST, e.radius * 0.9, 1.3, 1.1);
+  }
+  shockRing(ctx.particles, e.pos.x, 0.1, e.pos.z, e.radius, 0.45, FROST, 0.3);
+  flashLight(ctx, e.pos.x, 1.2, e.pos.z, WATER.glow, 40, 0.5, e.radius * 2.5);
 
   // Spikes, thrown outward in a rough ring so the eruption follows the wave.
   const count = 16;
@@ -152,7 +186,8 @@ const frostNova = (ctx: EffectContext, e: { pos: { x: number; z: number }; radiu
     const dist = e.radius * (0.35 + Math.random() * 0.6);
     const height = 0.9 + Math.random() * 1.3;
 
-    const spike = new THREE.Mesh(new THREE.OctahedronGeometry(0.3 + Math.random() * 0.18, 0), fire(WATER.core, 0.8));
+    const spike = new THREE.Mesh(new THREE.OctahedronGeometry(0.3 + Math.random() * 0.18, 0), ice());
+    spike.castShadow = true;
     spike.scale.set(0.55, height, 0.55);
     spike.position.set(e.pos.x + Math.cos(a) * dist, -height, e.pos.z + Math.sin(a) * dist);
     spike.rotation.y = Math.random() * 3;
@@ -163,11 +198,11 @@ const frostNova = (ctx: EffectContext, e: { pos: { x: number; z: number }; radiu
       // Punch up fast, hold, then melt back down rather than sinking like rock.
       const up = local < 0.18 ? local / 0.18 : 1;
       obj.position.y = -height + up * height * 1.15;
-      setOpacity(obj, local > 0.55 ? (1 - (local - 0.55) / 0.45) * 0.8 : 0.8);
+      setOpacity(obj, local > 0.55 ? (1 - (local - 0.55) / 0.45) * 0.85 : 0.85);
     });
+    // Ice chips where each spike breaks the deck.
+    glints(ctx.particles, spike.position.x, 0.3, spike.position.z, 3, 4, FROST);
   }
-
-  ctx.embers(e.pos.x, 0.5, e.pos.z, 26, 6, 1.0, WATER.spark);
 };
 
 /**
@@ -185,7 +220,7 @@ const tidalCoil = (ctx: EffectContext, e: { pos: { x: number; z: number }; radiu
   for (let i = 0; i < 6; i++) {
     const band = new THREE.Mesh(
       new THREE.TorusGeometry(e.radius * 0.55, 0.16, 10, 64),
-      fire(i % 2 ? WATER.mid : WATER.glow, 0.5),
+      fire(i % 2 ? WATER.mid : WATER.glow, 0.32),
     );
     band.rotation.set((i / 6) * Math.PI, (i / 6) * Math.PI * 1.7, 0);
     band.userData.spin = (i % 2 ? 1 : -1) * (2.2 + i * 0.5);
@@ -194,7 +229,8 @@ const tidalCoil = (ctx: EffectContext, e: { pos: { x: number; z: number }; radiu
   }
 
   // The frozen core that arrives once the cage has closed.
-  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(e.radius * 0.3, 3), fire(WATER.core, 0));
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(e.radius * 0.3, 1), ice());
+  setOpacity(core, 0);
   core.position.y = 1.6;
   core.name = 'core';
   group.add(core);
@@ -221,7 +257,20 @@ const tidalCoil = (ctx: EffectContext, e: { pos: { x: number; z: number }; radiu
     }
   });
 
-  ctx.embers(e.pos.x, 1.6, e.pos.z, 34, 5, 1.2, WATER.spark);
+  // Droplets orbiting the cage as it closes, then mist and ice glints.
+  for (let i = 0; i < 60; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = e.radius * (0.6 + Math.random() * 0.3);
+    ctx.particles.emit({
+      x: e.pos.x + Math.cos(a) * r, y: 0.4 + Math.random() * 2.4, z: e.pos.z + Math.sin(a) * r,
+      vy: (Math.random() - 0.5) * 0.6, life: 0.9 + Math.random() * 0.4,
+      size: 0.08, endSize: 0.05, drag: 0.6, swirl: 5, swirlX: e.pos.x, swirlZ: e.pos.z, swirlPull: -r * 0.9,
+      color: WATER.spark, alpha: 0.85, stretch: 0.8, delay: Math.random() * 0.25,
+      sprite: SPRITE.DROP, ramp: RAMP.SOLID, blend: BLEND.ALPHA,
+    });
+  }
+  mist(ctx.particles, e.pos.x, 1.0, e.pos.z, 14, e.radius * 0.5, 0xd8f6ff, 0.3, 1.6, 1.6);
+  glints(ctx.particles, e.pos.x, 1.6, e.pos.z, 24, 5, FROST);
 };
 
 export const WATER_EFFECTS: Record<string, AbilityEffects> = {

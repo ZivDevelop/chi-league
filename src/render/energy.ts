@@ -9,10 +9,14 @@ export function energy(color: number, opacity = 1): THREE.MeshBasicMaterial {
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   material.onBeforeCompile = shader => {
     shader.uniforms.flowTime = energyClock;
-    shader.vertexShader = 'varying vec3 flowPosition;\n' + shader.vertexShader;
+    // The rim needs a view-space normal and view direction. Basic materials
+    // compute neither, so pass them through ourselves.
+    shader.vertexShader = 'varying vec3 flowPosition; varying vec3 flowNormal; varying vec3 flowView;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\nflowPosition = position;');
-    shader.fragmentShader = 'uniform float flowTime; varying vec3 flowPosition;\n' + shader.fragmentShader;
+      '#include <begin_vertex>\nflowPosition = position;\nflowNormal = normalize(normalMatrix * normal);');
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
+      '#include <project_vertex>\nflowView = mvPosition.xyz;');
+    shader.fragmentShader = 'uniform float flowTime; varying vec3 flowPosition; varying vec3 flowNormal; varying vec3 flowView;\n' + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       vec3 q = flowPosition;
@@ -24,15 +28,12 @@ export function energy(color: number, opacity = 1): THREE.MeshBasicMaterial {
       float strands = pow(0.5 + 0.5 * sin(q.y * 13.0 + q.z * 8.0 - t * 3.0 + field * 3.0), 3.0);
       float liquid = pow(0.5 + 0.5 * sin(q.y * 4.0 + q.z * 3.0 - t * 2.0 + field * 0.7), 2.0);
       strands = mix(strands, liquid, water);
-      float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+      float facing = abs(dot(normalize(flowNormal), normalize(-flowView)));
       float rim = pow(1.0 - facing, 1.6);
       diffuseColor.a *= (0.08 + mix(0.24, 0.44, warm) * strands + 0.3 * rim);
       diffuseColor.rgb *= 1.0 + strands * 0.35;
     `);
-    // Basic materials do not provide view-space normals; derive from surface derivatives.
-    shader.fragmentShader = shader.fragmentShader.replace('normalize(vNormal), normalize(vViewPosition)',
-      'normalize(cross(dFdx(flowPosition), dFdy(flowPosition))), vec3(0.0, 0.0, 1.0)');
   };
-  material.customProgramCacheKey = () => 'elemental-flow-v2';
+  material.customProgramCacheKey = () => 'elemental-flow-v3';
   return material;
 }

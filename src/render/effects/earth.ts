@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { matter, paletteOf } from '../materials';
+import { debris, dust, flashLight, floorKick, shockRing } from './emitters';
 import { setOpacity, type AbilityEffects, type EffectContext } from './types';
 
 const EARTH = paletteOf('earth');
@@ -49,14 +50,8 @@ const chunk = (
 
 /** Low dust cloud. Earth's equivalent of Fire's smoke — mass, hanging in air. */
 const dustCloud = (ctx: EffectContext, x: number, y: number, z: number, radius: number, life: number): void => {
-  const cloud = new THREE.Mesh(new THREE.IcosahedronGeometry(radius, 1), matter(EARTH.core, 0.32));
-  cloud.position.set(x, y, z);
-  cloud.rotation.set(Math.random() * 3, Math.random() * 3, 0);
-  ctx.push(cloud, life, (obj, dt, k) => {
-    obj.scale.setScalar(0.55 + k * 1.7);
-    obj.position.y += 0.28 * dt;
-    obj.rotation.y += dt * 0.4;
-    setOpacity(obj, (1 - k) * 0.3);
+  dust(ctx.particles, x, Math.max(0.1, y - radius * 0.4), z, Math.round(5 + radius * 6), radius * 0.6, {
+    size: radius * 1.3, speed: radius * 1.4, rise: 0.35, life: life * 1.2, alpha: 0.55,
   });
 };
 
@@ -120,7 +115,8 @@ const stoneFist = (
       new THREE.Vector3(Math.cos(a) * 4.5, 2 + Math.random() * 3, Math.sin(a) * 4.5),
     );
   }
-  ctx.embers(hitX, e.height + 1.0, hitZ, 10, 4, 0.7, EARTH.spark);
+  debris(ctx.particles, hitX, e.height + 1.0, hitZ, 14, 6, 0x6e5238, { size: 0.1, life: 0.9 });
+  flashLight(ctx, hitX, e.height + 1.0, hitZ, 0xffe2b8, 18, 0.15, 6);
 };
 
 /**
@@ -162,7 +158,8 @@ const stoneGrasp = (ctx: EffectContext, e: { pos: { x: number; z: number }; radi
   });
 
   dustCloud(ctx, e.pos.x, 0.5, e.pos.z, e.radius * 0.3, 1.2);
-  ctx.embers(e.pos.x, 0.4, e.pos.z, 18, 4.5, 0.9, EARTH.spark);
+  debris(ctx.particles, e.pos.x, 0.3, e.pos.z, 16, 5, 0x6e5238, { size: 0.1, life: 0.9 });
+  floorKick(ctx.particles, e.pos.x, e.pos.z, null, 16, e.radius * 0.4);
 };
 
 /**
@@ -230,7 +227,10 @@ const colossusFall = (
     );
   }
 
-  ctx.embers(e.pos.x, 0.8, e.pos.z, 46, 12, 1.5, EARTH.spark);
+  debris(ctx.particles, e.pos.x, 0.6, e.pos.z, 46, 12, 0x6e5238, { size: 0.16, life: 1.6 });
+  floorKick(ctx.particles, e.pos.x, e.pos.z, null, 40, e.radius * 0.8);
+  shockRing(ctx.particles, e.pos.x, 0.12, e.pos.z, e.radius * 1.3, 0.5, 0xd8c3a0, 0.25);
+  flashLight(ctx, e.pos.x, 1.5, e.pos.z, 0xffd9a0, 60, 0.35, e.radius * 3);
 };
 
 export const EARTH_EFFECTS: Record<string, AbilityEffects> = {

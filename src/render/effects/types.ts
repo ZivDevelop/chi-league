@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import type { Projectile, SimEvent } from '@/sim/types';
 import type { ElementId } from '@/data/elements';
+import type { ParticleSystem } from '../particles';
 
 /** The event variant carrying a given `type`. */
 type EventOf<T extends SimEvent['type']> = Extract<SimEvent, { type: T }>;
@@ -37,7 +38,9 @@ export interface EffectContext {
     life: number,
     update: (object: THREE.Object3D, dt: number, k: number) => void,
   ): void;
-  /** Spark shower, simulated on the CPU with gravity and drag. */
+  /** The pooled GPU particle layer (see ./emitters for ready-made recipes). */
+  readonly particles: ParticleSystem;
+  /** Spark shower: hot streaking particles under gravity and drag. */
   embers(
     x: number,
     y: number,

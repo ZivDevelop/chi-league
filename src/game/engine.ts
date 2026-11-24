@@ -8,10 +8,13 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
+import { CopyShader } from 'three/addons/shaders/CopyShader.js';
 import { PlayerInput } from '@/input/keyboard';
 import { Sfx } from '@/render/audio';
 import { ArenaCamera } from '@/render/camera';
 import { energyClock } from '@/render/energy';
+import { PARTICLE_LAYER, particleMaterial, particleSettings } from '@/render/particles';
 import { createStage, type Stage } from '@/render/scene';
 import { Vfx } from '@/render/vfx';
 
@@ -21,11 +24,77 @@ export interface FrameOwner {
 }
 
 const QUALITY = [
-  { ratio: () => Math.min(window.devicePixelRatio, 1.5), bloom: true, shadows: true },
-  { ratio: () => 1, bloom: true, shadows: true },
-  { ratio: () => 0.85, bloom: false, shadows: true },
-  { ratio: () => 0.7, bloom: false, shadows: false },
+  { ratio: () => Math.min(window.devicePixelRatio, 1.5), bloom: true, shadows: true, particles: 1, haze: true },
+  { ratio: () => 1, bloom: true, shadows: true, particles: 1, haze: true },
+  { ratio: () => 0.85, bloom: false, shadows: true, particles: 0.7, haze: false },
+  { ratio: () => 0.7, bloom: false, shadows: false, particles: 0.5, haze: false },
 ];
+
+/**
+ * Draws the particle layer over the finished scene, before bloom. It needs the
+ * scene's resolved colour and depth as textures: depth fades sprites out where
+ * they would slice into the floor or a fighter (soft particles, which also
+ * stands in for the depth test), and colour is what heat haze bends. Reading
+ * a target while drawing into it is a feedback loop on some GPUs, so the scene
+ * is copied into the other buffer first and the particles land on the copy.
+ */
+class ParticlePass extends Pass {
+  haze = true;
+  private readonly copyMaterial = new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
+    vertexShader: CopyShader.vertexShader,
+    fragmentShader: CopyShader.fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+  });
+  private readonly copy = new FullScreenQuad(this.copyMaterial);
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    super();
+    this.scene = scene;
+    this.camera = camera;
+    this.needsSwap = true;
+  }
+
+  override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
+    this.copyMaterial.uniforms.tDiffuse.value = readBuffer.texture;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.copy.render(renderer);
+
+    const material = particleMaterial();
+    const u = material.uniforms;
+    const depth = readBuffer.depthTexture;
+    if (depth) u.uDepth.value = depth;
+    u.uScene.value = readBuffer.texture;
+    u.uSoft.value = depth ? 1 : 0;
+    u.uHaze.value = this.haze ? 1 : 0;
+    u.uNear.value = this.camera.near;
+    u.uFar.value = this.camera.far;
+    u.uRes.value.set(writeBuffer.width, writeBuffer.height);
+    material.depthTest = !depth;
+
+    const background = this.scene.background;
+    const autoClear = renderer.autoClear;
+    const shadows = renderer.shadowMap.autoUpdate;
+    const mask = this.camera.layers.mask;
+    this.scene.background = null;
+    renderer.autoClear = false;
+    renderer.shadowMap.autoUpdate = false;
+    this.camera.layers.set(PARTICLE_LAYER);
+    renderer.render(this.scene, this.camera);
+    this.camera.layers.mask = mask;
+    renderer.shadowMap.autoUpdate = shadows;
+    renderer.autoClear = autoClear;
+    this.scene.background = background;
+  }
+
+  override dispose(): void {
+    this.copyMaterial.dispose();
+    this.copy.dispose();
+  }
+}
 
 export class Engine {
   readonly canvas: HTMLCanvasElement;
@@ -36,6 +105,7 @@ export class Engine {
   readonly input: PlayerInput;
   private readonly composer: EffectComposer;
   private readonly bloom: UnrealBloomPass;
+  private readonly particlePass: ParticlePass;
   /** 0 = best. Steps down on its own when frames run slow, never back up. */
   private quality = 0;
   private frameEma = 1 / 60;
@@ -75,11 +145,19 @@ export class Engine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.stage = createStage();
+    this.stage.applyEnvironment(this.renderer);
     this.camera = new ArenaCamera(window.innerWidth / window.innerHeight);
-    const target = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.UnsignedByteType, samples: 4 });
+    // The depth texture rides along so the particle pass can read the scene's depth.
+    const target = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+      type: THREE.UnsignedByteType,
+      samples: 4,
+      depthTexture: new THREE.DepthTexture(window.innerWidth, window.innerHeight),
+    });
     this.composer = new EffectComposer(this.renderer, target);
     this.composer.setPixelRatio(QUALITY[0].ratio());
     this.composer.addPass(new RenderPass(this.stage.scene, this.camera.camera));
+    this.particlePass = new ParticlePass(this.stage.scene, this.camera.camera);
+    this.composer.addPass(this.particlePass);
     // Bloom runs at half resolution: it is a blur, nobody can see the difference.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.48, 0.65, 0.85);
     this.composer.addPass(this.bloom);
@@ -174,6 +252,8 @@ export class Engine {
     this.composer.setPixelRatio(q.ratio());
     this.bloom.enabled = q.bloom;
     this.renderer.shadowMap.enabled = q.shadows;
+    particleSettings.density = q.particles;
+    this.particlePass.haze = q.haze;
     this.stage.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; });
   }
 

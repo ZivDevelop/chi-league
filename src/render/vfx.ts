@@ -12,9 +12,12 @@ import { yawToDir } from '@/sim/vec';
 import { effectsFor, type EffectContext } from './effects';
 import { PROJECTILE_MODELS, type ModelAnim } from './effects/models';
 import { loft } from './geometry';
+import { ParticleSystem } from './particles';
+import * as emit from './effects/emitters';
+import { fireTrail } from './effects/fire';
+import { BLEND, RAMP, SPRITE } from './particles';
 import {
   fire,
-  getSparkTexture,
   glow,
   matter,
   paletteOf,
@@ -27,13 +30,6 @@ interface Transient {
   life: number;
   /** @param k normalised age 0..1 */
   update: (object: THREE.Object3D, dt: number, k: number) => void;
-}
-
-/** Per-burst spark state, simulated on the CPU — cheap at these counts. */
-interface SparkData {
-  velocities: Float32Array;
-  gravity: number;
-  drag: number;
 }
 
 const FIRE_CORE = 0xfff2cf;
@@ -52,6 +48,8 @@ const FIRE_MID = 0xffa53a;
  */
 export class Vfx implements EffectContext {
   readonly group = new THREE.Group();
+  /** Every spark, flame, smoke puff, droplet and dust mote: one pooled draw call. */
+  readonly particles = new ParticleSystem();
 
   private readonly projectiles = new Map<number, THREE.Object3D>();
   private readonly walls = new Map<number, THREE.Object3D>();
@@ -63,8 +61,14 @@ export class Vfx implements EffectContext {
   private readonly shields: (THREE.Object3D | null)[] = [null, null];
   private readonly frost: (THREE.Object3D | null)[] = [null, null];
 
+  constructor() {
+    this.group.add(this.particles.mesh);
+  }
+
   /** Frees every effect still on screen. For throwaway layers; the arena's own lives for the session. */
   dispose(): void {
+    // The particle material is shared by every layer: take the mesh out first.
+    this.particles.dispose();
     disposeTree(this.group);
     this.group.removeFromParent();
   }
@@ -73,6 +77,7 @@ export class Vfx implements EffectContext {
   consume(world: WorldState, events: SimEvent[], emissionPoint?: (fighter: number) => THREE.Vector3): void {
     for (const e of events) {
       const firstChild = this.group.children.length;
+      const mark = this.particles.mark();
       flowingAttack(this, e);
       switch (e.type) {
         case 'spawn':
@@ -220,13 +225,18 @@ export class Vfx implements EffectContext {
           child.position.sub(pivot).applyAxisAngle(axis,e.pitch).add(pivot);
           child.rotateOnWorldAxis(axis,e.pitch);
         }
+        const pitch=e.pitch;
+        this.particles.transformSince(mark,(pos,vel)=>{pos.sub(pivot).applyAxisAngle(axis,pitch).add(pivot);vel.applyAxisAngle(axis,pitch);});
       }
       if(world.floorAt && ['aoe','vortex','land','dodge','heal','freeze','wallHit','wallBreak'].includes(e.type)) {
         const pos='pos' in e ? e.pos : 'fighter' in e ? world.fighters[e.fighter].pos : null;
         const below='fighter' in e ? world.fighters[e.fighter].y+.1 : Infinity;
         if(pos) {
           const ground=world.floorAt(pos.x,pos.z,below);
-          if(ground>-40) for(const child of this.group.children.slice(firstChild)) child.position.y+=ground;
+          if(ground>-40) {
+            for(const child of this.group.children.slice(firstChild)) child.position.y+=ground;
+            this.particles.transformSince(mark,(pos)=>{pos.y+=ground;},ground);
+          }
         }
       }
     }
@@ -239,10 +249,11 @@ export class Vfx implements EffectContext {
     this.syncChannels(world, dt, elapsed);
     this.syncWaves(world, dt, elapsed);
     this.syncHazards(world, dt, elapsed);
-    this.syncCharges(world, elapsed);
+    this.syncCharges(world, elapsed, dt);
     this.syncShields(world, elapsed);
     this.syncFrost(world, elapsed);
     this.ageTransients(dt);
+    this.particles.update(dt);
   }
 
   // ------------------------------------------------------------------ //
@@ -345,8 +356,19 @@ export class Vfx implements EffectContext {
         if (part) part.rotation.z += dt * 6;
       }
 
+      // Fire bodies burn as they fly: flame licks and smoke shed behind them.
+      if (p.element === 'fire' && p.body !== 'boulder') {
+        fireTrail(this, p.pos.x, p.height, p.pos.z, p.vel.x, p.vel.z, p.radius, dt);
+      } else if (p.element === 'water' && Math.random() < dt * 30) {
+        emit.mist(this.particles, p.pos.x, p.height, p.pos.z, 1, p.radius * 0.5, paletteOf(p.element).spark, 0.3, p.radius * 2.2, 0.5);
+      } else if (p.element === 'earth' && Math.random() < dt * 12) {
+        emit.dust(this.particles, p.pos.x, p.height - p.radius * 0.5, p.pos.z, 1, p.radius * 0.5, { size: p.radius * 1.4, speed: 0.2, rise: 0.1, life: 0.9, alpha: 0.4 });
+      } else if (p.element === 'air' && Math.random() < dt * 40) {
+        this.windTmp.set(-p.vel.x, 0, -p.vel.z).normalize();
+        emit.windStreaks(this.particles, p.pos.x, p.height, p.pos.z, this.windTmp, 1, 3, p.radius, p.radius, 0.35, 0.3);
+      }
       // Shed sparks along the flight path, in the element's own colour.
-      if (Math.random() < dt * 34) {
+      if (p.element !== 'air' && Math.random() < dt * 34) {
         this.embers(p.pos.x, p.height, p.pos.z, 1, 1.4, 0.5, paletteOf(p.element).spark);
       }
     }
@@ -388,64 +410,101 @@ export class Vfx implements EffectContext {
 
       const range = def.range ?? 6;
       let stream = existing;
+      const p = paletteOf(f.element);
+      const radius = Math.tan(def.coneHalfAngle ?? 0.35) * range;
 
       if (!stream) {
+        // Only a light lives in the scene graph now: the stream itself is
+        // particles, poured fresh every frame (see below).
         stream = new THREE.Group();
-        const radius = Math.tan(def.coneHalfAngle ?? 0.35) * range;
-        const p = paletteOf(f.element);
-
-        // Nested cones of decreasing width and increasing heat.
-        const layers = [
-          { r: radius, len: range, color: p.glow, opacity: 0.2 },
-          { r: radius * 0.66, len: range * 0.86, color: p.mid, opacity: 0.24 },
-          { r: radius * 0.34, len: range * 0.66, color: p.core, opacity: 0.3 },
-        ];
-
-        layers.forEach(({ r, len, color, opacity }, layerIndex) => {
-          const geo = new THREE.ConeGeometry(r, len, 9, 1, true);
-          geo.rotateX(Math.PI / 2);
-          geo.translate(0, 0, -len / 2);
-          const mesh = new THREE.Mesh(geo, fire(color, opacity));
-          mesh.name = `layer${layerIndex}`;
-          stream!.add(mesh);
-        });
-
         stream.add(new THREE.PointLight(p.glow, 22, 12, 2));
         this.cones[i] = stream;
         this.group.add(stream);
       }
 
       const dir = yawToDir(f.yaw);
-      stream.position.set(f.pos.x + dir.x * 0.55, f.y + 1.2, f.pos.z + dir.z * 0.55);
-      stream.rotation.set(world.mode?f.aimPitch??0:0,-f.yaw,0,'YXZ');
+      const pitch = world.mode ? f.aimPitch ?? 0 : 0;
+      const ox = f.pos.x + dir.x * 0.55;
+      const oy = f.y + 1.2;
+      const oz = f.pos.z + dir.z * 0.55;
+      this.jetDir.set(dir.x * Math.cos(pitch), Math.sin(pitch), dir.z * Math.cos(pitch));
+      stream.position.set(ox + this.jetDir.x * range * 0.45, oy + this.jetDir.y * range * 0.45, oz + this.jetDir.z * range * 0.45);
+      const light = stream.children[0] as THREE.PointLight;
+      light.intensity = 20 + Math.sin(elapsed * 31) * 4 + Math.sin(elapsed * 53) * 3;
 
-      // Each layer pulses on its own frequency — that desync is what stops a
-      // sustained stream reading as a static cone.
-      stream.children.forEach((child, layerIndex) => {
-        if (!(child instanceof THREE.Mesh)) return;
-        const flick =
-          Math.sin(elapsed * (38 + layerIndex * 13)) * 0.5 +
-          Math.sin(elapsed * (61 + layerIndex * 7)) * 0.5;
-        const mat = child.material as THREE.MeshBasicMaterial;
-        mat.opacity = (0.1 + layerIndex * 0.035) + flick * 0.025;
-        child.scale.set(1 + flick * 0.09, 1 + flick * 0.09, 1 + flick * 0.05);
-        child.rotation.z += dt * (0.8 + layerIndex * 1.4);
-      });
-
-      // Embers pouring off the end of the stream.
-      if (Math.random() < dt * 46) {
-        const t = 0.45 + Math.random() * 0.55;
-        this.embers(
-          f.pos.x + dir.x * range * t,
-          f.y + 1.2 + (world.mode?Math.sin(f.aimPitch??0)*range*t:0) + (Math.random() - 0.5) * 0.7,
-          f.pos.z + dir.z * range * t,
-          2,
-          2.4,
-          0.9,
-          paletteOf(f.element).spark,
-        );
+      if (p.additive && f.element === 'fire') {
+        this.flameJet(ox, oy, oz, this.jetDir, range, radius, dt, p);
+      } else if (f.element === 'air') {
+        // A sustained gale: fast, faint streaks and the dust it drags along.
+        emit.windStreaks(this.particles, ox, oy, oz, this.jetDir, Math.ceil(dt * 90), range * 2.6, radius * 0.4, 0.6, range / (range * 2.6) * 1.1, 0.3);
+        if (Math.random() < dt * 20) {
+          const t = 0.4 + Math.random() * 0.6;
+          emit.floorKick(this.particles, ox + this.jetDir.x * range * t, oz + this.jetDir.z * range * t, this.jetDir, 2, radius * 0.5);
+        }
+      } else {
+        // Any other cone: the element's own spray down the stream.
+        const t = Math.random();
+        emit.mist(this.particles, ox + this.jetDir.x * range * t, oy + this.jetDir.y * range * t, oz + this.jetDir.z * range * t, Math.ceil(dt * 30), radius * t * 0.5, p.spark, 1.5, 0.6, 0.5);
       }
     });
+  }
+
+  private readonly jetDir = new THREE.Vector3();
+  private readonly windTmp = new THREE.Vector3();
+  private readonly jetSide = new THREE.Vector3();
+
+  /**
+   * A flamethrower: flame licks fired down the aim line, fanning out to the
+   * cone's true width at its range, slowing as they go and cooling from
+   * white-yellow at the hands to red and finally to rolling smoke at the end.
+   * Particles are born every frame, so the stream turns with the caster
+   * instead of being a rigid cone welded to their hands.
+   */
+  private flameJet(
+    ox: number, oy: number, oz: number,
+    dir: THREE.Vector3, range: number, radius: number, dt: number, p: ElementPalette,
+  ): void {
+    const ps = this.particles;
+    const side = this.jetSide.set(-dir.z, 0, dir.x).normalize();
+    const life = 0.42;
+    // Solve the launch speed so drag brings each lick to rest near the range.
+    const drag = 2.4;
+    const speed = (range * drag) / (1 - Math.exp(-drag * life)) * 0.92;
+    const n = emit.scaled(dt * 360);
+    for (let k = 0; k < n; k++) {
+      const spread = (radius / range) * (0.4 + Math.random() * 0.75);
+      const a = Math.random() * Math.PI * 2;
+      const ux = side.x * Math.cos(a) * spread;
+      const uz = side.z * Math.cos(a) * spread;
+      const uy = Math.sin(a) * spread * 0.7;
+      const s = speed * (0.75 + Math.random() * 0.35);
+      ps.emit({
+        x: ox + (Math.random() - 0.5) * 0.1, y: oy + (Math.random() - 0.5) * 0.1, z: oz + (Math.random() - 0.5) * 0.1,
+        vx: (dir.x + ux) * s, vy: (dir.y + uy) * s, vz: (dir.z + uz) * s,
+        life: life * (0.75 + Math.random() * 0.5),
+        size: 0.3, endSize: radius * (0.6 + Math.random() * 0.45),
+        rotation: (Math.random() - 0.5) * 0.6, spin: (Math.random() - 0.5) * 1.2,
+        gravity: -3.5, drag, turbulence: 0.25, floor: 0.15,
+        sprite: Math.floor(Math.random() * 8), ramp: RAMP.FIRE, blend: BLEND.FIRE,
+      });
+    }
+    // A white-hot throat at the hands.
+    if (Math.random() < dt * 40) {
+      ps.emit({ x: ox, y: oy, z: oz, vx: dir.x * 2, vy: dir.y * 2, vz: dir.z * 2, life: 0.12, size: 0.5, endSize: 0.8,
+        sprite: SPRITE.SPARK, ramp: RAMP.FLASH, color: p.core, blend: BLEND.ADD });
+    }
+    // Smoke rolling off the far end, and sparks and shimmer along it.
+    if (Math.random() < dt * 16) {
+      emit.smoke(ps, ox + dir.x * range, oy + dir.y * range + 0.3, oz + dir.z * range, 1, radius * 0.4, { size: radius * 1.2, rise: 1.4, speed: 0.6, life: 1.6, alpha: 0.7 });
+    }
+    if (Math.random() < dt * 30) {
+      const t = 0.3 + Math.random() * 0.7;
+      emit.sparks(ps, ox + dir.x * range * t, oy + dir.y * range * t, oz + dir.z * range * t, 1, 2.6, 0.9, p.spark);
+    }
+    if (Math.random() < dt * 8) {
+      const t = 0.5 + Math.random() * 0.4;
+      emit.haze(ps, ox + dir.x * range * t, oy + dir.y * range * t - 0.3, oz + dir.z * range * t, 1, radius * 0.3, radius * 1.4, 0.7, 1.6);
+    }
   }
 
   // ------------------------------------------------------------------ //
@@ -475,7 +534,7 @@ export class Vfx implements EffectContext {
         // The burning disc itself.
         const discGeo = new THREE.CircleGeometry(h.radius, 22);
         discGeo.rotateX(-Math.PI / 2);
-        const disc = new THREE.Mesh(discGeo, fire(p.glow, 0.3));
+        const disc = new THREE.Mesh(discGeo, fire(p.glow, 0.16));
         disc.position.y = 0.04;
         disc.name = 'disc';
         obj.add(disc);
@@ -489,15 +548,7 @@ export class Vfx implements EffectContext {
         rim.name = 'rim';
         obj.add(rim);
 
-        // Licking tongues of flame around the patch.
-        for (let i = 0; i < 7; i++) {
-          const a = (i / 7) * Math.PI * 2;
-          const r = h.radius * (0.25 + Math.random() * 0.6);
-          const tongue = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.9, 5), fire(p.core, 0.5));
-          tongue.position.set(Math.cos(a) * r, 0.45, Math.sin(a) * r);
-          tongue.userData.phase = i * 1.7;
-          obj.add(tongue);
-        }
+        // The flames themselves are particles, licked up every frame below.
 
         obj.add(new THREE.PointLight(p.glow, 14, h.radius * 2.4, 2));
         obj.position.set(h.pos.x, h.y ?? 0, h.pos.z);
@@ -527,6 +578,19 @@ export class Vfx implements EffectContext {
         const r = h.radius * Math.random();
         this.embers(h.pos.x + Math.cos(a) * r, 0.3, h.pos.z + Math.sin(a) * r, 1, 2.4, 0.8, paletteOf(h.element).spark);
       }
+      // Burning ground: licks of flame rising off the patch, thinning as it
+      // gutters out, with a little smoke and shimmer above.
+      const left2 = (h.expiresAt - world.tick) / 60;
+      const strength = left2 < 0.5 ? Math.max(0, left2 / 0.5) : 1;
+      const baseY = (h.y ?? 0) + 0.1;
+      const licks = emit.scaled(dt * 34 * h.radius * strength);
+      for (let k = 0; k < licks; k++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = h.radius * Math.sqrt(Math.random()) * 0.92;
+        emit.flames(this.particles, h.pos.x + Math.cos(a) * r, baseY, h.pos.z + Math.sin(a) * r, 1, 0.05, { speed: 0.2, rise: 1.6, size: 0.55 + Math.random() * 0.35, life: 0.6 });
+      }
+      if (Math.random() < dt * 4 * h.radius * strength) emit.smoke(this.particles, h.pos.x, baseY + 1.2, h.pos.z, 1, h.radius * 0.6, { size: 1.0, rise: 1.3, speed: 0.2, life: 2, alpha: 0.55 });
+      if (Math.random() < dt * 5 * strength) emit.haze(this.particles, h.pos.x, baseY + 0.4, h.pos.z, 1, h.radius * 0.6, 1.6, 0.9, 1.4);
     }
 
     for (const [id, obj] of this.hazards) {
@@ -609,7 +673,7 @@ export class Vfx implements EffectContext {
    * decoration: a 1.4s cast has to be visibly readable for the dodge to be a
    * fair answer.
    */
-  private syncCharges(world: WorldState, elapsed: number): void {
+  private syncCharges(world: WorldState, elapsed: number, dt = 1 / 60): void {
     world.fighters.forEach((f, i) => {
       const ultDef = abilityOf(f, 'ultimate');
       const charging = f.state === 'cast' && f.activeAbility === ultDef.id;
@@ -630,13 +694,16 @@ export class Vfx implements EffectContext {
         const p = paletteOf(f.element);
         const color = p.glow;
 
-        const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 2), fire(p.core, 1));
-        orb.name = 'orb';
-        charge.add(orb);
+        // Air has no glowing core: its charge is wind being drawn in (below).
+        if (f.element !== 'air') {
+          const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 2), fire(p.core, 1));
+          orb.name = 'orb';
+          charge.add(orb);
 
-        const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 3), fire(p.mid, 0.35));
-        halo.name = 'halo';
-        charge.add(halo);
+          const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 3), fire(p.mid, 0.35));
+          halo.name = 'halo';
+          charge.add(halo);
+        }
 
         // Two counter-rotating rings: unmistakable at a glance, which is the
         // entire job of a telegraph.
@@ -657,6 +724,25 @@ export class Vfx implements EffectContext {
       const remaining = Math.max(0, f.stateUntil - world.tick);
       const total = Math.max(1, ultDef.castTime * 60);
       const progress = 1 - remaining / total;
+
+      if (f.element === 'air') {
+        // Streaks of air pulled in from all round and wound into a tight knot,
+        // faster as the cast completes: the vortex being gathered.
+        const n = emit.scaled(dt * (60 + progress * 120));
+        const c = charge.position;
+        for (let k = 0; k < n; k++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 1.4 + Math.random() * 1.2;
+          this.particles.emit({
+            x: c.x + Math.cos(a) * r, y: c.y + (Math.random() - 0.5) * 1.2, z: c.z + Math.sin(a) * r,
+            vy: (Math.random() - 0.5) * 0.6, life: 0.35 + Math.random() * 0.15,
+            size: 0.04, endSize: 0.02, drag: 0.3,
+            swirl: 9, swirlX: c.x, swirlZ: c.z, swirlPull: -r * 2.2,
+            sprite: SPRITE.STREAK, ramp: RAMP.SOFT, color: 0xf2f7fa, alpha: 0.45, blend: BLEND.ADD, stretch: 1.4,
+          });
+        }
+        if (Math.random() < dt * 6) emit.haze(this.particles, c.x, c.y - 0.4, c.z, 1, 0.3, 1.2 + progress, 0.5, 0.2);
+      }
 
       const orb = charge.getObjectByName('orb');
       if (orb) orb.scale.setScalar(0.5 + progress * 1.9 + Math.sin(elapsed * 55) * 0.12);
@@ -835,7 +921,7 @@ export class Vfx implements EffectContext {
     this.transients.push({ object, age: 0, life, update });
   }
 
-  /** Spark shower. Particles are simulated on the CPU with gravity and drag. */
+  /** Spark shower: hot streaking particles with gravity, drag and a floor. */
   embers(
     x: number,
     y: number,
@@ -845,103 +931,42 @@ export class Vfx implements EffectContext {
     life: number,
     color = 0xffa348,
   ): void {
-    const positions = new Float32Array(count * 3);
-    const velocities = new Float32Array(count * 3);
-
-    for (let i = 0; i < count; i++) {
-      positions[i * 3 + 0] = x;
-      positions[i * 3 + 1] = y;
-      positions[i * 3 + 2] = z;
-
-      // Uniform direction on a sphere, biased slightly upward.
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      const s = speed * (0.4 + Math.random() * 0.6);
-      velocities[i * 3 + 0] = Math.sin(phi) * Math.cos(theta) * s;
-      velocities[i * 3 + 1] = Math.abs(Math.cos(phi)) * s * 0.9 + 0.4;
-      velocities[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * s;
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-
-    const points = new THREE.Points(
-      geo,
-      new THREE.PointsMaterial({
-        size: 0.17,
-        map: getSparkTexture(),
-        color,
-        transparent: true,
-        opacity: 1,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    );
-
-    const data: SparkData = { velocities, gravity: 7, drag: 1.9 };
-    points.userData.spark = data;
-
-    this.push(points, life, (obj, dt, k) => {
-      const p = obj as THREE.Points;
-      const attr = p.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const arr = attr.array as Float32Array;
-      const decay = Math.exp(-data.drag * dt);
-
-      for (let i = 0; i < arr.length / 3; i++) {
-        data.velocities[i * 3 + 1] -= data.gravity * dt;
-        for (let c = 0; c < 3; c++) {
-          data.velocities[i * 3 + c] *= decay;
-          arr[i * 3 + c] += data.velocities[i * 3 + c] * dt;
-        }
-        // Skip along the floor rather than sinking through it.
-        if (arr[i * 3 + 1] < 0.04) {
-          arr[i * 3 + 1] = 0.04;
-          data.velocities[i * 3 + 1] = Math.abs(data.velocities[i * 3 + 1]) * 0.32;
-        }
-      }
-      attr.needsUpdate = true;
-      (p.material as THREE.PointsMaterial).opacity = 1 - k * k;
-    });
+    emit.sparks(this.particles, x, y, z, count, speed, life, color);
   }
 
-  /** Impact: flash, expanding shockwave ring, shards and a spark shower. */
+  /**
+   * Impact: a short real light, a hot flash, then what the element is MADE of
+   * thrown off the hit — flame and smoke, spray and mist, dust and chips, or
+   * streaks and bent air — plus a ring of distortion that sells the weight.
+   */
   private impact(x: number, y: number, z: number, color: number, damage: number, element: ElementId = 'fire'): void {
     const scale = THREE.MathUtils.clamp(0.55 + damage / 26, 0.55, 2.3);
     const p = paletteOf(element);
+    const ps = this.particles;
 
-    const flash = new THREE.Group();
-    flash.position.set(x, y, z);
-    flash.scale.setScalar(scale);
+    emit.flashLight(this, x, y, z, color, 45 * scale, 0.3, 11);
+    emit.fireFlash(ps, x, y, z, 0.7 * scale, 0.14, element === 'earth' ? 0xfff0d8 : p.core);
+    emit.shockRing(ps, x, 0.08, z, 0.9 * scale, 0.35, element === 'air' ? 0xffffff : color, element === 'air' ? 0.12 : 0.3);
 
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 3), fire(p.core, 1));
-    flash.add(core);
-
-    const bloom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.62, 3), fire(color, 0.55));
-    flash.add(bloom);
-
-    const light = new THREE.PointLight(color, 40, 11, 2);
-    flash.add(light);
-
-    this.push(flash, 0.34, (obj, _dt, k) => {
-      obj.scale.setScalar(scale * (1 + k * 1.5));
-      obj.traverse((child) => {
-        if (child instanceof THREE.PointLight) child.intensity = 40 * (1 - k);
-      });
-      setOpacity(obj, (1 - k) * (1 - k));
-    });
-
-    // Shockwave: a flat ring on the ground, which sells the weight of the hit.
-    const shockGeo = new THREE.RingGeometry(0.3, 0.44, 24);
-    shockGeo.rotateX(-Math.PI / 2);
-    const shock = new THREE.Mesh(shockGeo, fire(color, 0.7));
-    shock.position.set(x, 0.05, z);
-    this.push(shock, 0.42, (obj, _dt, k) => {
-      obj.scale.setScalar(scale * (1 + k * 7));
-      setOpacity(obj, (1 - k) * 0.7);
-    });
-
-    this.embers(x, y, z, Math.round(8 + damage * 0.7), 3.4 + damage * 0.06, 0.85, p.spark);
+    switch (element) {
+      case 'fire':
+        emit.flames(ps, x, y, z, Math.round(5 + damage * 0.35), 0.15 * scale, { speed: 3 * scale, rise: 1.4, size: 0.45 * scale, life: 0.4 });
+        emit.smoke(ps, x, y + 0.2, z, Math.round(2 + damage * 0.12), 0.2, { size: 0.6 * scale, rise: 1.2, speed: 0.6, life: 1.3, alpha: 0.6, delay: 0.08 });
+        break;
+      case 'water':
+        emit.spray(ps, x, y, z, Math.round(10 + damage * 0.6), 4 + damage * 0.05, p.spark, { size: 0.09 * scale });
+        break;
+      case 'earth':
+        emit.dust(ps, x, Math.max(0.05, y - 0.6), z, Math.round(4 + damage * 0.2), 0.3 * scale, { size: 0.7 * scale, speed: 1.6, rise: 0.5, life: 1.2, alpha: 0.6 });
+        emit.debris(ps, x, y, z, Math.round(5 + damage * 0.3), 5 + damage * 0.05, 0x7a5a3a, { size: 0.12 * scale });
+        break;
+      case 'air':
+        this.windTmp.set(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+        emit.windStreaks(ps, x, y, z, this.windTmp, Math.round(10 + damage * 0.4), 9, 0.5 * scale, 0.8 * scale, 0.3, 0.45);
+        emit.floorKick(ps, x, z, null, 6, 0.5 * scale);
+        break;
+    }
+    if (element !== 'air') this.embers(x, y, z, Math.round(8 + damage * 0.7), 3.4 + damage * 0.06, 0.85, p.spark);
   }
 
   private blockSpark(x: number, y: number, z: number): void {
@@ -1002,48 +1027,8 @@ export class Vfx implements EffectContext {
 
     // Sparks flung ALONG the deflect direction: a directional streak, not a
     // spherical puff — this is the "knocked aside" read.
-    const positions = new Float32Array(18 * 3);
-    const velocities = new Float32Array(18 * 3);
-    const rightX = -dirZ;
-    const rightZ = dirX;
-    for (let i = 0; i < 18; i++) {
-      positions[i * 3 + 0] = x;
-      positions[i * 3 + 1] = y;
-      positions[i * 3 + 2] = z;
-      const along = 6 + Math.random() * 8;
-      const spread = (Math.random() - 0.5) * 5;
-      velocities[i * 3 + 0] = dirX * along + rightX * spread;
-      velocities[i * 3 + 1] = 1.5 + Math.random() * 3;
-      velocities[i * 3 + 2] = dirZ * along + rightZ * spread;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const points = new THREE.Points(
-      geo,
-      new THREE.PointsMaterial({
-        size: 0.18,
-        map: getSparkTexture(),
-        color: 0xffffff,
-        transparent: true,
-        opacity: 1,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    );
-    this.push(points, 0.5, (obj, dt, k) => {
-      const attr = (obj as THREE.Points).geometry.getAttribute('position') as THREE.BufferAttribute;
-      const arr = attr.array as Float32Array;
-      const decay = Math.exp(-2.4 * dt);
-      for (let i = 0; i < arr.length / 3; i++) {
-        velocities[i * 3 + 1] -= 7 * dt;
-        for (let c = 0; c < 3; c++) {
-          velocities[i * 3 + c] *= decay;
-          arr[i * 3 + c] += velocities[i * 3 + c] * dt;
-        }
-      }
-      attr.needsUpdate = true;
-      ((obj as THREE.Points).material as THREE.PointsMaterial).opacity = 1 - k * k;
+    emit.sparks(this.particles, x, y, z, 18, 12, 0.5, 0xffffff, {
+      dir: this.windTmp.set(dirX, 0.25, dirZ).normalize(), spread: 0.35, gravity: 7, drag: 2.4, size: 0.1, stretch: 1,
     });
 
     // A brighter tint of the element to keep it feeling like the same shot.
@@ -1085,41 +1070,19 @@ export class Vfx implements EffectContext {
   }
 
   private muzzleFlash(x: number, y: number, z: number, color: number): void {
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
-
-    const spark = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 3), fire(FIRE_CORE, 0.9));
-    group.add(spark);
-
-    const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 3), fire(color, 0.4));
-    group.add(halo);
-
-    this.push(group, 0.16, (obj, _dt, k) => {
-      obj.scale.setScalar(0.7 + k * 1.4);
-      setOpacity(obj, 1 - k);
-    });
+    emit.fireFlash(this.particles, x, y, z, 0.35, 0.12, FIRE_CORE);
+    emit.fireFlash(this.particles, x, y, z, 0.6, 0.16, color);
   }
 
   private puff(x: number, y: number, z: number, color: number): void {
-    const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 3), fire(color, 0.7));
-    mesh.position.set(x, y, z);
-    this.push(mesh, 0.26, (obj, _dt, k) => {
-      obj.scale.setScalar(1 + k * 2.2);
-      setOpacity(obj, (1 - k) * 0.7);
-    });
+    emit.fireFlash(this.particles, x, y, z, 0.5, 0.16, color);
+    emit.mist(this.particles, x, y, z, 3, 0.15, 0xd8d4cc, 0.8, 0.5, 0.5);
     this.embers(x, y, z, 5, 1.8, 0.6);
   }
 
-  /** Landing dust: a low, quick ring at the feet. */
+  /** Landing dust: a low puff kicked out from the feet. */
   private dust(x: number, z: number): void {
-    const geo = new THREE.RingGeometry(0.28, 0.44, 20);
-    geo.rotateX(-Math.PI / 2);
-    const ring = new THREE.Mesh(geo, glow(0xbfae96, 0.35));
-    ring.position.set(x, 0.04, z);
-    this.push(ring, 0.34, (obj, _dt, k) => {
-      obj.scale.setScalar(1 + k * 3.4);
-      setOpacity(obj, (1 - k) * 0.35);
-    });
+    emit.floorKick(this.particles, x, z, null, 7, 0.3);
   }
 
   /**
@@ -1286,7 +1249,35 @@ export class Vfx implements EffectContext {
     });
 
     this.rubble(x, Math.min(y, 1.2), z, 14);
-    this.embers(x, 0.5, z, 12, 4.5, 0.7, p.spark);
+    this.elementBurst(x, 0.5, z, radius * 0.5, element, 1);
+  }
+
+  /**
+   * What an element is MADE of, thrown off a burst: flame and smoke, spray and
+   * mist, dust and chips, or streaks. Shared by the generic AoE paths.
+   */
+  private elementBurst(x: number, y: number, z: number, radius: number, element: ElementId, power: number): void {
+    const ps = this.particles;
+    const p = paletteOf(element);
+    switch (element) {
+      case 'fire':
+        emit.flames(ps, x, y, z, Math.round(14 * power), radius * 0.3, { speed: radius * 3, rise: 1.2, size: 0.6 + radius * 0.15, life: 0.45 });
+        emit.smoke(ps, x, y + 0.3, z, Math.round(6 * power), radius * 0.4, { size: 0.9 + radius * 0.2, rise: 1.4, speed: 0.6, life: 1.8, delay: 0.12 });
+        emit.sparks(ps, x, y, z, Math.round(16 * power), 8, 0.8, p.spark);
+        break;
+      case 'water':
+        emit.spray(ps, x, y, z, Math.round(26 * power), 3 + radius, p.spark, { size: 0.09 });
+        emit.glints(ps, x, y, z, Math.round(10 * power), 5);
+        break;
+      case 'earth':
+        emit.dust(ps, x, Math.max(0.1, y - 0.3), z, Math.round(10 * power), radius * 0.5, { size: 1.0 + radius * 0.2, speed: radius * 1.2, rise: 0.4, life: 1.6, alpha: 0.6 });
+        emit.debris(ps, x, y, z, Math.round(18 * power), 5 + radius, 0x6e5238, { size: 0.12, life: 1.1 });
+        break;
+      case 'air':
+        emit.floorKick(ps, x, z, null, Math.round(18 * power), radius * 0.6);
+        emit.shockRing(ps, x, y, z, radius, 0.35, 0xffffff, 0.12);
+        break;
+    }
   }
 
   // ------------------------------------------------------------------ //
@@ -1560,14 +1551,31 @@ export class Vfx implements EffectContext {
 
     const ringGeo = new THREE.RingGeometry(0.9, 1.25, 48);
     ringGeo.rotateX(-Math.PI / 2);
-    const ring = new THREE.Mesh(ringGeo, glow(p.mid, 0.85));
+    const ringAlpha = element === 'earth' ? 0.18 : 0.45;
+    const ring = new THREE.Mesh(ringGeo, glow(p.mid, ringAlpha));
     ring.position.set(x, 0.06, z);
     this.push(ring, ultimate ? 0.75 : 0.45, (obj, _dt, k) => {
       // Ease out, so the leading edge is fast then settles at the real radius.
       const eased = 1 - Math.pow(1 - k, 2.2);
       obj.scale.setScalar((radius * eased) / 1.1);
-      setOpacity(obj, (1 - k) * 0.85);
+      setOpacity(obj, (1 - k) * ringAlpha);
     });
+    emit.flashLight(this, x, 1.2, z, element === 'earth' ? 0xffd9a0 : p.glow, ultimate ? 70 : 35, 0.3, radius * 2.5);
+    // A wall of whatever the ground is made of, thrown out with the wave.
+    const puffs = ultimate ? 16 : 10;
+    for (let i = 0; i < puffs; i++) {
+      const a = (i / puffs) * Math.PI * 2 + Math.random() * 0.3;
+      const px = x + Math.cos(a) * radius * 0.25, pz = z + Math.sin(a) * radius * 0.25;
+      if (element === 'water') {
+        emit.mist(this.particles, px, 0.15, pz, 2, 0.3, 0xd8f6ff, radius * 2, 1.3, 1.0);
+      } else if (element === 'fire') {
+        emit.flames(this.particles, px, 0.2, pz, 2, 0.1, { dir: new THREE.Vector3(Math.cos(a), 0.1, Math.sin(a)), speed: radius * 3, spread: 0.2, rise: 0.4, size: 0.7, life: 0.4, flat: true });
+      } else if (element === 'air') {
+        emit.floorKick(this.particles, px, pz, new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), 2, 0.4);
+      } else {
+        emit.dust(this.particles, px, 0.2, pz, 3, 0.3, { size: 1.5, speed: radius * 2.3, rise: 0.45, life: 1.7, alpha: 0.6 });
+      }
+    }
 
     // Slabs of ground heaved up around the caster.
     const shards = ultimate ? 26 : 12;
@@ -1590,7 +1598,7 @@ export class Vfx implements EffectContext {
       });
     }
 
-    this.embers(x, 0.4, z, ultimate ? 40 : 16, ultimate ? 8 : 5, 0.9, p.spark);
+    this.elementBurst(x, 0.4, z, radius * 0.5, element, ultimate ? 1.8 : 1);
   }
 
   /** Tidal Coil / Vacuum Vortex: a spiral showing which way it drags. */
@@ -1643,6 +1651,7 @@ export class Vfx implements EffectContext {
   /** Rock chips knocked off a wall, or the whole thing collapsing. */
   private rubble(x: number, y: number, z: number, count: number): void {
     const p = paletteOf('earth');
+    emit.dust(this.particles, x, Math.max(0.1, y), z, Math.ceil(count / 3), 0.5, { size: 0.8, speed: 1.2, rise: 0.3, life: 1.2, alpha: 0.5 });
     for (let i = 0; i < count; i++) {
       const chunk = new THREE.Mesh(
         new THREE.TetrahedronGeometry(0.1 + Math.random() * 0.2, 0),

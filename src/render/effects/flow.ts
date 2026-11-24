@@ -6,6 +6,9 @@ import { fire, paletteOf } from '../materials';
 /** Continuous swept ribbons with tapered ends and a travelling wave. */
 export function flowingAttack(ctx: EffectContext, e: SimEvent): void {
   if (e.type !== 'arc' && e.type !== 'vortex' && e.type !== 'aoe' && e.type !== 'beam') return;
+  // Air draws itself from particles (streaks, dust, tornado) in ./air: a glowing
+  // ribbon over it is exactly what made wind look like a coloured light.
+  if (e.element === 'air') return;
   const p = paletteOf(e.element);
   const directed = e.type === 'arc' || e.type === 'beam';
   const origin = directed ? e.from : e.pos;

@@ -457,24 +457,75 @@ export class Stage {
       }
     }
 
-    // One low-poly fan: body + head, origin at the feet.
-    const body = new THREE.CylinderGeometry(0.2, 0.27, 0.62, 5, 1);
-    body.translate(0, 0.31, 0);
-    const head = new THREE.SphereGeometry(0.17, 6, 4);
-    head.translate(0, 0.8, 0);
-    const fan = mergeGeometries([body.toNonIndexed(), head.toNonIndexed()])!;
+    // One low-poly person, origin at the feet: legs, torso, two arms and a
+    // head. Each vertex carries which PART it is (shirt, skin, trousers, hair)
+    // so one instance colour becomes a whole outfit in the shader, and which
+    // ARM it belongs to so arms can go up when the crowd cheers.
+    const piece = (geo: THREE.BufferGeometry, part: (y: number) => number, arm = 0): THREE.BufferGeometry => {
+      const g = geo.toNonIndexed();
+      const pos = g.getAttribute('position');
+      const parts = new Float32Array(pos.count);
+      const arms = new Float32Array(pos.count).fill(arm);
+      for (let i = 0; i < pos.count; i++) parts[i] = part(pos.getY(i));
+      g.setAttribute('aPart', new THREE.BufferAttribute(parts, 1));
+      g.setAttribute('aArm', new THREE.BufferAttribute(arms, 1));
+      return g;
+    };
+    const SHIRT = 0, SKIN = 1, PANTS = 2, HAIR = 3;
+    const pieces: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      const leg = new THREE.BoxGeometry(0.13, 0.52, 0.15);
+      leg.translate(side * 0.09, 0.26, 0);
+      pieces.push(piece(leg, () => PANTS));
+      const arm = new THREE.BoxGeometry(0.085, 0.46, 0.1, 1, 3, 1);
+      arm.translate(side * 0.25, 0.99 - 0.23, 0);
+      pieces.push(piece(arm, (y) => (y < 0.62 ? SKIN : SHIRT), side));
+    }
+    const torso = new THREE.CylinderGeometry(0.21, 0.16, 0.5, 7, 1);
+    torso.translate(0, 0.77, 0);
+    pieces.push(piece(torso, () => SHIRT));
+    const head = new THREE.SphereGeometry(0.12, 8, 6);
+    head.scale(1, 1.12, 1);
+    head.translate(0, 1.17, 0);
+    pieces.push(piece(head, (y) => (y > 1.2 ? HAIR : SKIN)));
+    const fan = mergeGeometries(pieces)!;
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const uniforms = this.crowdUniforms;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = uniforms.uTime;
       shader.uniforms.uHype = uniforms.uHype;
+      const armRotate = (v: string) => `
+          if (aArm != 0.0) {
+            // Arms swing up and out from the shoulder: a little fidget at
+            // rest, both arms in the air when the hall erupts.
+            float cheer = smoothstep(0.45, 0.95, uHype * (0.55 + fract(sin(seed * 3.1) * 91.7)));
+            float raise = aArm * (0.12 + cheer * (2.5 + 0.35 * sin(uTime * speed * 0.9 + phase)));
+            float cr = cos(raise), sr = sin(raise);
+            vec3 d = ${v} - pivot;
+            ${v} = pivot + vec3(d.x * cr - d.y * sr, d.x * sr + d.y * cr, d.z);
+          }`;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uHype;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>
+        .replace('#include <common>', `#include <common>
+          uniform float uTime;
+          uniform float uHype;
+          attribute float aPart;
+          attribute float aArm;`)
+        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
           float seed = float(gl_InstanceID) * 12.9898;
           float phase = fract(sin(seed) * 43758.5453) * 6.2831;
           float speed = 5.0 + fract(sin(seed * 1.7) * 1000.0) * 3.0;
-          transformed.y += max(0.0, sin(uTime * speed + phase)) * 0.35 * uHype;`);
+          vec3 pivot = vec3(0.0);
+          ${armRotate('objectNormal')}`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          pivot = vec3(aArm * 0.25, 0.99, 0.0);
+          ${armRotate('transformed')}
+          transformed.y += max(0.0, sin(uTime * speed + phase)) * 0.3 * uHype;`)
+        .replace('#include <color_vertex>', `#include <color_vertex>
+          float tone = fract(sin(float(gl_InstanceID) * 9.4887) * 4375.85);
+          vec3 skin = mix(vec3(0.82, 0.55, 0.4), vec3(0.2, 0.11, 0.07), tone * tone);
+          vec3 hair = mix(vec3(0.03, 0.025, 0.02), vec3(0.4, 0.24, 0.1), step(0.75, fract(tone * 17.0)));
+          vec3 pants = vec3(0.06, 0.06, 0.09) * (0.8 + fract(tone * 31.0) * 1.6);
+          if (aPart > 0.5) vColor = aPart < 1.5 ? skin : (aPart < 2.5 ? pants : hair);`);
     };
     // Shuffle so trimming .count for a small crowd empties seats at random.
     for (let i = seats.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [seats[i], seats[j]] = [seats[j], seats[i]]; }
@@ -488,7 +539,7 @@ export class Stage {
     const shirts = [0xe0563f, 0x3f8fe0, 0x7ab648, 0xf0c04a, 0xe8e2d6, 0x9b5de5, 0xff8a3d, 0x2ec4b6];
     seats.forEach((seat, i) => {
       q.setFromAxisAngle(up, seat.face);
-      const k = 0.9 + Math.random() * 0.25;
+      const k = 0.82 + Math.random() * 0.2;
       m.compose(pos.set(seat.x, seat.y, seat.z), q, scale.set(k, k, k));
       crowd.setMatrixAt(i, m);
       color.setHex(shirts[Math.floor(Math.random() * shirts.length)]).multiplyScalar(0.55 + Math.random() * 0.35);
@@ -559,6 +610,53 @@ export class Stage {
     }
 
     attr.needsUpdate = true;
+  }
+
+  /**
+   * Image-based lighting for every lit material: a small procedural copy of
+   * this hall (dark stands, the bright rig overhead, warm light off the deck)
+   * prefiltered with PMREM. Without it, metal and wet/icy surfaces had nothing
+   * to reflect and read as flat plastic. Built once; costs one texture.
+   */
+  applyEnvironment(renderer: THREE.WebGLRenderer): void {
+    const env = new THREE.Scene();
+    // The hall: a gradient dome, near-black at the stands, cool up high.
+    const domeGeo = new THREE.SphereGeometry(50, 32, 16);
+    const colors: number[] = [];
+    const pos = domeGeo.getAttribute('position');
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const h = pos.getY(i) / 50;
+      if (h < -0.05) c.setRGB(0.32, 0.2, 0.12).multiplyScalar(0.6 + -h * 0.6); // deck bounce
+      else c.setRGB(0.03, 0.035, 0.06).lerp(new THREE.Color(0.1, 0.13, 0.22), Math.min(1, h * 1.4));
+      colors.push(c.r, c.g, c.b);
+    }
+    domeGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    env.add(new THREE.Mesh(domeGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+    // The rig: bright panels straight overhead, the source of the key light.
+    const panel = new THREE.MeshBasicMaterial({ color: new THREE.Color(PALETTE.lamp).multiplyScalar(6) });
+    for (let i = -1; i <= 1; i++) {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(10, 3), panel);
+      p.position.set(i * 12, 30, 0);
+      p.rotation.x = Math.PI / 2;
+      env.add(p);
+    }
+    // A cool strip behind, matching the rim light, and warm crowd glow low down.
+    const strip = new THREE.Mesh(new THREE.PlaneGeometry(40, 4), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x6f9dff).multiplyScalar(1.5), side: THREE.DoubleSide }));
+    strip.position.set(-10, 14, -40);
+    env.add(strip);
+    const crowd = new THREE.Mesh(new THREE.CylinderGeometry(44, 44, 8, 32, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb070).multiplyScalar(0.25), side: THREE.BackSide }));
+    crowd.position.y = 6;
+    env.add(crowd);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const target = pmrem.fromScene(env, 0.02);
+    pmrem.dispose();
+    env.traverse((o) => {
+      if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
+    });
+    this.scene.environment = target.texture;
+    this.scene.environmentIntensity = 0.55;
   }
 
   private addLights(): void {

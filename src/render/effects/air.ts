@@ -2,44 +2,57 @@
  * GALE'S EFFECTS.
  *
  * Air is the hard one: the element is invisible, so every effect here is really
- * a drawing of what the air DISTURBS — dust caught in it, debris dragged along,
- * the streaked edge where fast air meets still air. Nothing in this file is
- * allowed to look like a glowing projectile, which is what the generic
- * fallbacks made Gale look like.
+ * a drawing of what the air DISTURBS. The old version drew wind as glowing
+ * mint-coloured cylinders and torus rings, which read as coloured light, not
+ * moving air. Now it is all particles:
  *
- * The shared vocabulary is: thin curved SHEETS for moving air, orbiting FLECKS
- * for the debris it carries, and rings only where the motion is genuinely
- * radial. No solid bodies, no fireballs.
+ *   - near-transparent STREAKS, stretched along their velocity, for fast air;
+ *   - DISTORTION rings that bend the scene behind them (heat-haze pass) where
+ *     the motion is radial, with only a faint white rim on top;
+ *   - DUST kicked off the deck and DEBRIS chips flung by it;
+ *   - a TORNADO built from streaks and dust orbiting a real swirl centre.
+ *
+ * No solid glowing bodies, no colour beyond a cool near-white.
  */
 import * as THREE from 'three';
-import { fire, matter, paletteOf } from '../materials';
-import { setOpacity, type AbilityEffects, type EffectContext } from './types';
+import { paletteOf } from '../materials';
+import { debris, flashLight, floorKick, haze, scaled, tornado, windStreaks } from './emitters';
+import { BLEND, RAMP, SPRITE, type ParticleSystem } from '../particles';
+import type { AbilityEffects, EffectContext } from './types';
 
 const AIR = paletteOf('air');
-const DUST = 0xbfae96;
+const DUST = 0xb9ad99;
+const CHIP = 0x7d6a52;
 
-/**
- * A curved sheet of moving air. This is Gale's basic mark: wide, thin, and
- * bowed, so it reads as a surface of wind rather than an object.
- */
-const windSheet = (radius: number, height: number, arc: number, opacity: number): THREE.Mesh => {
-  const geo = new THREE.CylinderGeometry(radius, radius, height, 14, 1, true, Math.PI - arc / 2, arc);
-  return new THREE.Mesh(geo, fire(AIR.mid, opacity));
+const TAU = Math.PI * 2;
+const tmp = new THREE.Vector3();
+
+/** A ring of bent air: mostly refraction, with a barely-there bright rim. */
+const distortionRing = (ps: ParticleSystem, x: number, y: number, z: number, radius: number, life: number, rim = 0.18): void => {
+  ps.emit({ x, y, z, life, size: radius * 0.25, endSize: radius * 2.2, sprite: SPRITE.RING, ramp: RAMP.FLASH, blend: BLEND.HAZE, alpha: 1 });
+  if (rim > 0) {
+    ps.emit({ x, y, z, life: life * 0.8, size: radius * 0.25, endSize: radius * 2.1, sprite: SPRITE.RING, ramp: RAMP.FLASH, color: AIR.core, alpha: rim, blend: BLEND.ADD });
+  }
 };
 
-/** Small tumbling chips of debris, for anything the wind picks up. */
-const debris = (ctx: EffectContext, count: number, place: (i: number) => THREE.Vector3, life: number): void => {
-  for (let i = 0; i < count; i++) {
-    const chip = new THREE.Mesh(new THREE.TetrahedronGeometry(0.05 + Math.random() * 0.09, 0), matter(DUST));
-    const start = place(i);
-    chip.position.copy(start);
-    const spin = new THREE.Vector3(Math.random() * 12, Math.random() * 12, Math.random() * 12);
-    const drift = new THREE.Vector3((Math.random() - 0.5) * 3, Math.random() * 2.5, (Math.random() - 0.5) * 3);
-    ctx.push(chip, life, (obj, dt, k) => {
-      obj.position.addScaledVector(drift, dt);
-      obj.rotation.x += spin.x * dt;
-      obj.rotation.y += spin.y * dt;
-      setOpacity(obj, 1 - k * k);
+/** Streaks curling round a centre: a swept gust. */
+const swirlStreaks = (
+  ps: ParticleSystem, x: number, y: number, z: number,
+  count: number, radius: number, height: number, rate: number, life: number, alpha = 0.32, pull = 0,
+): void => {
+  const n = scaled(count);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TAU;
+    const r = radius * (0.6 + Math.random() * 0.5);
+    ps.emit({
+      x: x + Math.cos(a) * r, y: y + (Math.random() - 0.5) * height, z: z + Math.sin(a) * r,
+      vy: (Math.random() - 0.3) * 0.8,
+      life: life * (0.7 + Math.random() * 0.5),
+      size: 0.04 + Math.random() * 0.04, endSize: 0.02,
+      drag: 0.5, turbulence: 0.1,
+      swirl: rate * (0.85 + Math.random() * 0.3), swirlX: x, swirlZ: z, swirlPull: pull,
+      sprite: SPRITE.STREAK, ramp: RAMP.SOFT, color: 0xf0f6f9, alpha, blend: BLEND.ADD, stretch: 1.4,
+      delay: Math.random() * 0.05,
     });
   }
 };
@@ -47,220 +60,100 @@ const debris = (ctx: EffectContext, count: number, place: (i: number) => THREE.V
 /* ------------------------------------------------------------------ */
 
 /**
- * CYCLONE SWEEP — a spinning shove at close quarters.
- *
- * Was drawing the same flat glowing wedge on the floor as Water's whip and
- * Earth's fist. It is a body rotating through a full turn, so the effect is a
- * ring of sheets that SPINS: three vanes chasing each other around the caster,
- * widening as they go.
+ * CYCLONE SWEEP — a spinning shove at close quarters: a ring of streaks whipped
+ * round the caster and flung outward, dust skidding off the deck, a ring of
+ * bent air at the edge of the hit.
  */
 const cycloneSweep = (ctx: EffectContext, e: { from: { x: number; z: number }; height: number; yaw: number; range: number }): void => {
-  const group = new THREE.Group();
-  group.position.set(e.from.x, e.height + 0.9, e.from.z);
-  group.rotation.y = -e.yaw;
-
-  for (let i = 0; i < 3; i++) {
-    const vane = windSheet(e.range * 0.55, 1.5 - i * 0.3, 2.4, 0.3 - i * 0.07);
-    vane.rotation.y = (i / 3) * Math.PI * 2;
-    vane.position.y = i * 0.25 - 0.2;
-    vane.name = `vane${i}`;
-    group.add(vane);
-  }
-
-  ctx.push(group, 0.34, (obj, dt, k) => {
-    // Spins up hard and flings outward — the shove is the point of the move.
-    obj.rotation.y += dt * 26;
-    obj.scale.set(1 + k * 0.85, 1 - k * 0.25, 1 + k * 0.85);
-    setOpacity(obj, (1 - k) * 0.9);
-  });
-
-  debris(ctx, 10, () => {
-    const a = Math.random() * Math.PI * 2;
-    const r = e.range * (0.3 + Math.random() * 0.5);
-    return new THREE.Vector3(e.from.x + Math.cos(a) * r, e.height + 0.5 + Math.random() * 1.4, e.from.z + Math.sin(a) * r);
-  }, 0.7);
-
-  ctx.embers(e.from.x, e.height + 1.0, e.from.z, 14, 7, 0.5, AIR.spark);
+  const ps = ctx.particles;
+  const y = e.height + 1.0;
+  swirlStreaks(ps, e.from.x, y, e.from.z, 80, e.range * 0.5, 1.4, 10, 0.4, 0.45, e.range * 0.7);
+  distortionRing(ps, e.from.x, y - 0.4, e.from.z, e.range * 0.9, 0.35, 0.14);
+  floorKick(ps, e.from.x, e.from.z, null, 14, e.range * 0.4, DUST);
+  debris(ps, e.from.x, e.height + 0.2, e.from.z, 10, 6, CHIP, { size: 0.12, life: 0.9 });
 };
 
 /**
- * UPDRAFT — a column of wind that throws them straight up.
- *
- * Was borrowing Earth's shockwave, which heaved rock slabs out of the floor
- * under an airbender. A rising column has to read VERTICALLY, so this is a
- * stack of rings climbing the column with debris spiralling up through them.
+ * UPDRAFT — a column of wind that throws them straight up: streaks racing up
+ * the column, a dust skirt blown out at its foot, debris hurled skyward and a
+ * shimmer of bent air filling the shaft.
  */
 const updraft = (ctx: EffectContext, e: { pos: { x: number; z: number }; radius: number }): void => {
-  const group = new THREE.Group();
-  group.position.set(e.pos.x, 0, e.pos.z);
-
-  // The column wall: a tall open cylinder, so you can see the volume it fills.
-  const wall = new THREE.Mesh(
-    new THREE.CylinderGeometry(e.radius * 0.85, e.radius * 0.55, 7, 20, 1, true),
-    fire(AIR.glow, 0.14),
-  );
-  wall.position.y = 3.5;
-  group.add(wall);
-
-  // Rings climbing it — the motion cue that says "up", not "out".
-  for (let i = 0; i < 5; i++) {
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(e.radius * (0.5 + i * 0.1), 0.07, 10, 64),
-      fire(AIR.mid, 0.5 - i * 0.06),
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.userData.offset = i * 1.1;
-    ring.name = `ring${i}`;
-    group.add(ring);
-  }
-
-  ctx.push(group, 0.85, (obj, _dt, k) => {
-    obj.children.forEach((child) => {
-      const off = child.userData.offset as number | undefined;
-      if (off === undefined) return;
-      // Each ring rises on its own phase and wraps, so the column keeps
-      // flowing upward for the whole life of the effect.
-      child.position.y = ((off + k * 8) % 6.5) + 0.2;
-      child.scale.setScalar(1 + child.position.y * 0.06);
+  const ps = ctx.particles;
+  const { x, z } = e.pos;
+  const n = scaled(90);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TAU;
+    const r = e.radius * Math.sqrt(Math.random()) * 0.8;
+    ps.emit({
+      x: x + Math.cos(a) * r, y: Math.random() * 0.8, z: z + Math.sin(a) * r,
+      vy: 10 + Math.random() * 8,
+      life: 0.5 + Math.random() * 0.4,
+      size: 0.05, endSize: 0.02, drag: 1.1, turbulence: 0.2,
+      swirl: 3, swirlX: x, swirlZ: z,
+      sprite: SPRITE.STREAK, ramp: RAMP.SOFT, color: 0xf0f6f9, alpha: 0.38, blend: BLEND.ADD, stretch: 1.2,
+      delay: Math.random() * 0.4,
     });
-    setOpacity(obj, (1 - k) * 0.95);
-  });
-
-  debris(ctx, 16, () => {
-    const a = Math.random() * Math.PI * 2;
-    const r = e.radius * Math.random() * 0.8;
-    return new THREE.Vector3(e.pos.x + Math.cos(a) * r, 0.1 + Math.random() * 0.5, e.pos.z + Math.sin(a) * r);
-  }, 1.1);
-
-  ctx.embers(e.pos.x, 0.4, e.pos.z, 26, 9, 1.1, AIR.spark);
+  }
+  haze(ps, x, 0.5, z, 8, e.radius * 0.6, e.radius * 1.2, 0.8, 5);
+  distortionRing(ps, x, 0.15, z, e.radius, 0.4, 0.12);
+  floorKick(ps, x, z, null, 30, e.radius * 0.7, DUST);
+  debris(ps, x, 0.2, z, 14, 11, CHIP, { dir: tmp.set(0, 1, 0), spread: 0.35, size: 0.14, life: 1.4, gravity: 9 });
 };
 
 /**
- * VACUUM VORTEX — a towering tornado.
- *
- * The ultimate shared its stacked-rings look with Water's Riptide and Earth's
- * Stone Grasp, which made the biggest moment in Gale's kit look like a utility
- * button. A tornado is a tall twisted FUNNEL, so that is what this builds:
- * eight stacked sheets of increasing radius, each rotated further round than
- * the last, giving the twist for free.
+ * VACUUM VORTEX — a towering tornado. Hundreds of streaks and dust motes on a
+ * real orbit round the centre, climbing as they go, so the funnel is made of
+ * the stuff it is carrying; a dust skirt at the base and debris flung clear.
  */
 const vacuumVortex = (ctx: EffectContext, e: { pos: { x: number; z: number }; radius: number }): void => {
-  const group = new THREE.Group();
-  group.position.set(e.pos.x, 0, e.pos.z);
-
-  const layers = 8;
-  for (let i = 0; i < layers; i++) {
-    const t = i / (layers - 1);
-    // Narrow at the deck, flaring wide at the top: the classic funnel read.
-    const r = e.radius * (0.18 + t * 0.85);
-    const shell = new THREE.Mesh(
-      new THREE.CylinderGeometry(r, r * 0.78, 2.6, 18, 1, true),
-      fire(i % 2 ? AIR.mid : AIR.glow, 0.2 - t * 0.09),
-    );
-    shell.position.y = 0.6 + t * 11;
-    shell.rotation.y = t * 2.4;
-    shell.userData.spin = 4 + i * 0.8;
-    group.add(shell);
-  }
-
-  // Debris ring dragged round the base, where a real tornado does its damage.
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
-    const chip = new THREE.Mesh(new THREE.TetrahedronGeometry(0.16, 0), matter(DUST));
-    chip.position.set(Math.cos(a) * e.radius * 0.5, 0.4, Math.sin(a) * e.radius * 0.5);
-    chip.userData.angle = a;
-    chip.userData.orbit = true;
-    group.add(chip);
-  }
-
-  group.add(new THREE.PointLight(AIR.glow, 50, e.radius * 2, 2));
-
-  ctx.push(group, 1.5, (obj, dt, k) => {
-    obj.children.forEach((child) => {
-      const spin = child.userData.spin as number | undefined;
-      if (spin !== undefined) child.rotation.y += spin * dt;
-      if (child.userData.orbit) {
-        // Debris spirals outward and upward as the storm throws it clear.
-        child.userData.angle += dt * 7;
-        const r = e.radius * (0.5 + k * 0.9);
-        child.position.set(Math.cos(child.userData.angle) * r, 0.4 + k * 5, Math.sin(child.userData.angle) * r);
-        child.rotation.x += dt * 9;
-      }
-      if (child instanceof THREE.PointLight) child.intensity = 50 * (1 - k);
-    });
-    // Grows as it builds, then tears apart.
-    obj.scale.set(1 + k * 0.5, 1, 1 + k * 0.5);
-    setOpacity(obj, k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85);
-  });
-
-  ctx.embers(e.pos.x, 1.0, e.pos.z, 44, 12, 1.4, AIR.spark);
+  const ps = ctx.particles;
+  const { x, z } = e.pos;
+  const life = 1.5;
+  // The funnel is a few metres across; the move's 14 m reach is the BLAST it
+  // throws out, drawn below as rings of bent air and dust skidding outward.
+  const funnel = Math.min(3, e.radius * 0.22);
+  tornado(ps, x, 0.1, z, funnel, 9, 650, life, { spin: 5.5, dustColor: DUST, pull: funnel * 0.25, streakAlpha: 0.6 });
+  // The skirt: dust dragged round the foot of the funnel.
+  tornado(ps, x, 0.05, z, funnel * 1.4, 1.0, 90, life, { spin: 4, dustColor: DUST, pull: funnel * 0.8, streakAlpha: 0.18 });
+  for (let i = 0; i < 3; i++) distortionRing(ps, x, 0.25 + i * 0.6, z, e.radius * (0.35 + i * 0.12), 0.55 + i * 0.1, 0.07);
+  floorKick(ps, x, z, null, 50, e.radius * 0.35, DUST);
+  haze(ps, x, 1, z, 10, funnel, funnel * 1.6, life, 4);
+  debris(ps, x, 0.4, z, 24, 9, CHIP, { size: 0.16, life: 1.6, gravity: 7 });
+  flashLight(ctx, x, 3, z, AIR.glow, 30, life, e.radius * 2.5);
 };
 
 /**
- * RAZOR GALE — a blade of compressed air drawn across the whole arena.
- *
- * Replaces the generic `beam` handler, which drew Fire's orange forked
- * lightning out of an airbender's hands. A discharge forks and strobes; a cut
- * does not. This is one clean plane that snaps to full length instantly, then
- * leaves a thin scar of disturbed air hanging in the line it took.
+ * RAZOR GALE — a blade of compressed air drawn across the arena. One very thin
+ * bright line that snaps to full length, the wake of streaks either side, and
+ * a seam of bent air hanging in the line it took.
  */
 const razorGale = (ctx: EffectContext, e: { from: { x: number; z: number }; height: number; yaw: number; range: number }): void => {
-  const dir = { x: Math.sin(e.yaw), z: -Math.cos(e.yaw) };
-  const mid = { x: e.from.x + dir.x * e.range * 0.5, z: e.from.z + dir.z * e.range * 0.5 };
-
-  const group = new THREE.Group();
-  group.position.set(mid.x, e.height + 1.25, mid.z);
-  group.rotation.y = -e.yaw;
-
-  // The cut itself: a tall, paper-thin plane down the firing line. Vertical
-  // rather than flat, so it reads as a slash through the air and not as a
-  // beam lying on the floor.
-  const bladeGeo = new THREE.PlaneGeometry(0.5, e.range);
-  bladeGeo.rotateY(Math.PI / 2);
-  const blade = new THREE.Mesh(bladeGeo, fire(0xffffff, 0.95));
-  blade.name = 'blade';
-  group.add(blade);
-
-  // Two wider, dimmer sheets either side: the pressure wave the cut drags with
-  // it. This is the whole "you can see air only by what it moves" idea.
-  for (const side of [-1, 1]) {
-    const sheetGeo = new THREE.PlaneGeometry(2.4, e.range * 0.96);
-    sheetGeo.rotateY(Math.PI / 2);
-    const sheet = new THREE.Mesh(sheetGeo, fire(AIR.glow, 0.22));
-    sheet.position.x = side * 0.5;
-    sheet.name = `wake${side}`;
-    group.add(sheet);
-  }
-
-  group.add(new THREE.PointLight(AIR.core, 40, 18, 2));
-
-  ctx.push(group, 0.42, (obj, _dt, k) => {
-    // Snap open, hang, then thin out to nothing — a cut, not a fade.
-    const open = Math.min(1, k / 0.08);
-    const thin = k < 0.25 ? 1 : 1 - (k - 0.25) / 0.75;
-    obj.scale.set(1, open, 1);
-    const b = obj.getObjectByName('blade');
-    if (b) b.scale.x = 0.2 + thin * 0.8;
-    obj.traverse((child) => {
-      if (child instanceof THREE.PointLight) child.intensity = 40 * thin;
+  const ps = ctx.particles;
+  const dir = tmp.set(Math.sin(e.yaw), 0, -Math.cos(e.yaw));
+  const y = e.height + 1.25;
+  const steps = Math.ceil(e.range / 0.6);
+  for (let i = 0; i < steps; i++) {
+    const t = (i + Math.random()) / steps;
+    const px = e.from.x + dir.x * e.range * t;
+    const pz = e.from.z + dir.z * e.range * t;
+    // The cut: a stretched streak per step, fired along the line.
+    ps.emit({
+      x: px, y, z: pz, vx: dir.x * 40, vz: dir.z * 40, life: 0.18, size: 0.07, endSize: 0.03, drag: 8,
+      sprite: SPRITE.STREAK, ramp: RAMP.FLASH, color: 0xffffff, alpha: 0.9, blend: BLEND.ADD, stretch: 2.5,
+      delay: t * 0.05,
     });
-    setOpacity(obj, thin);
-  });
-
-  // Debris torn along the line, densest at the caster's end where the air is
-  // moving fastest.
-  for (let i = 0; i < 7; i++) {
-    const t = Math.pow(Math.random(), 1.6);
-    ctx.embers(
-      e.from.x + dir.x * e.range * t,
-      e.height + 0.9 + Math.random() * 1.2,
-      e.from.z + dir.z * e.range * t,
-      3,
-      5.5,
-      0.55,
-      AIR.spark,
-    );
+    // The seam: bent air left hanging along the line.
+    if (i % 2 === 0) {
+      ps.emit({ x: px, y, z: pz, life: 0.5, size: 0.6, endSize: 1.1, sprite: SPRITE.SMOKE, ramp: RAMP.SOFT, alpha: 0.9, blend: BLEND.HAZE, delay: t * 0.05 });
+    }
   }
+  windStreaks(ps, e.from.x + dir.x * e.range * 0.5, y, e.from.z + dir.z * e.range * 0.5, dir, 40, 20, 0.8, 0.8, 0.35, 0.3);
+  for (let i = 0; i < 5; i++) {
+    const t = Math.pow(Math.random(), 1.4);
+    floorKick(ps, e.from.x + dir.x * e.range * t, e.from.z + dir.z * e.range * t, dir, 3, 0.6, DUST);
+  }
+  flashLight(ctx, e.from.x + dir.x * 2, y, e.from.z + dir.z * 2, AIR.core, 30, 0.2, 10);
 };
 
 export const AIR_EFFECTS: Record<string, AbilityEffects> = {

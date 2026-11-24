@@ -239,7 +239,8 @@ export const ELEMENT_PALETTES: Record<string, ElementPalette> = {
   fire: { core: 0xfff2cf, mid: 0xffa53a, glow: 0xff5410, spark: 0xffa348, additive: true },
   water: { core: 0xe8fbff, mid: 0x59d2f5, glow: 0x1c7fd6, spark: 0x9fe8ff, additive: true },
   earth: { core: 0xd8bb84, mid: 0xa8763c, glow: 0x6b4a22, spark: 0xc09a60, additive: false },
-  air: { core: 0xffffff, mid: 0xc6f2e4, glow: 0x7fd6bd, spark: 0xdaf7ee, additive: true },
+  // Air is not a colour: it is near-white, cool and mostly seen by what it moves.
+  air: { core: 0xffffff, mid: 0xdfe9ee, glow: 0xa9bcc8, spark: 0xeef4f6, additive: true },
 };
 
 export const paletteOf = (element: string): ElementPalette =>
