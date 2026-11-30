@@ -1,6 +1,7 @@
 /** Chi League entry: one shared 3D engine behind the management UI. */
 import './ui/league.css';
 import './ui/theme.css';
+import './ui/dock.css';
 import { Engine } from '@/game/engine';
 import { App } from '@/ui/app';
 import { installIconizer } from '@/ui/icons';

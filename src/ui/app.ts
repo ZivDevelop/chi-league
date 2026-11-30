@@ -51,19 +51,24 @@ import { BRANCHES, BRANCH_IDS, NODE, branchNodes, nodeState, unlockNode, type Br
 
 type Screen = 'hub' | 'roster' | 'tactics' | 'moves' | 'train' | 'tree' | 'scout' | 'league' | 'news' | 'club';
 /**
- * Six sections, each named after what it holds. A section with several tabs
- * shows them as a tab bar on top; the first tab is where the nav button lands.
+ * One flat dock of big icon tiles along the bottom: every screen is one tap
+ * away, no sections and no tabs inside tabs. Each tile has its own colour and
+ * a one-line hint, so the icon alone tells you where it goes. `group` only
+ * adds a little gap between related tiles.
  */
-interface Section { icon: string; label: string; tabs: [Screen, string, string][] }
-const NAV: Section[] = [
-  { icon: '🏟️', label: 'Home', tabs: [['hub', '🏟️', 'Home']] },
-  { icon: '🧑‍🤝‍🧑', label: 'Team', tabs: [['roster', '🧑‍🤝‍🧑', 'Squad'], ['tactics', '📋', 'Tactics'], ['moves', '🌀', 'Moves']] },
-  { icon: '💪', label: 'Training', tabs: [['train', '💪', 'Drills'], ['tree', '🌳', 'Skill Tree']] },
-  { icon: '🔭', label: 'Transfers', tabs: [['scout', '🔭', 'Transfers']] },
-  { icon: '🏆', label: 'League', tabs: [['league', '🏆', 'Table'], ['news', '📰', 'News']] },
-  { icon: '🏦', label: 'Club', tabs: [['club', '🏦', 'Club']] },
+interface DockItem { screen: Screen; icon: string; label: string; hint: string; tint: string; group: number }
+const DOCK: DockItem[] = [
+  { screen: 'hub', icon: '🏟️', label: 'Home', hint: 'Next match', tint: '#ffcf4a', group: 0 },
+  { screen: 'roster', icon: '🧑‍🤝‍🧑', label: 'Squad', hint: 'Your benders', tint: '#4fb4ff', group: 1 },
+  { screen: 'tactics', icon: '📋', label: 'Tactics', hint: 'Game plan & roles', tint: '#d79a5c', group: 1 },
+  { screen: 'moves', icon: '🌀', label: 'Moves', hint: 'Teach & equip moves', tint: '#45d6c4', group: 1 },
+  { screen: 'train', icon: '💪', label: 'Train', hint: 'Drill mini-games', tint: '#ff5d6c', group: 2 },
+  { screen: 'tree', icon: '🌳', label: 'Skills', hint: 'Club-wide upgrades', tint: '#5be08b', group: 2 },
+  { screen: 'scout', icon: '🔭', label: 'Transfers', hint: 'Scout & sign benders', tint: '#9b8cf0', group: 3 },
+  { screen: 'league', icon: '🏆', label: 'Table', hint: 'League standings', tint: '#ffb340', group: 4 },
+  { screen: 'news', icon: '📰', label: 'News', hint: 'Papers & gossip', tint: '#e8e2d4', group: 4 },
+  { screen: 'club', icon: '🏦', label: 'Club', hint: 'Money & buildings', tint: '#f0a830', group: 5 },
 ];
-const sectionOf = (s: Screen): number => NAV.findIndex((n) => n.tabs.some(([id]) => id === s));
 
 /**
  * Systems a new career unlocks over its first season, Hades-style, instead of
@@ -77,8 +82,8 @@ const UNLOCKS: Record<Feature, { week: number; icon: string; name: string; text:
   transfers: { week: 4, icon: '🔭', name: 'Transfers', screen: 'scout', text: 'Scout and sign new benders, and answer offers for yours. A 4th bender on the bench covers injuries and lets you 🔁 Sub in matches.' },
   moves: { week: 5, icon: '🌀', name: 'Moves', screen: 'moves', text: 'Teach your benders new moves and pick one per slot. In matches you can now give 📣 Calls to your team.' },
   club: { week: 6, icon: '🏦', name: 'Club', screen: 'club', text: 'Your money, sponsors and facilities. Build a gym or a dojo, but mind the weekly upkeep.' },
-  tree: { week: 7, icon: '🌳', name: 'Skill Tree', screen: 'tree', text: 'Mid-season! Spend Skill Points under Training → Skill Tree on upgrades that power up the whole club for good. Win +2, loss +1.' },
-  finetune: { week: 7, icon: '🎛️', name: 'Tactics fine-tuning', screen: 'tactics', text: 'Under Team → Tactics you can now fine-tune aggression, tempo, targets and more. The defaults are fine.' },
+  tree: { week: 7, icon: '🌳', name: 'Skill Tree', screen: 'tree', text: 'Mid-season! Spend Skill Points in 🌳 Skills on upgrades that power up the whole club for good. Win +2, loss +1.' },
+  finetune: { week: 7, icon: '🎛️', name: 'Tactics fine-tuning', screen: 'tactics', text: 'In 📋 Tactics you can now fine-tune aggression, tempo, targets and more. The defaults are fine.' },
   drama: { week: 8, icon: '📰', name: 'News & squad life', screen: 'news', text: 'The papers, the Board\'s demands, team talks and squad bonds. Your benders have opinions now, and in a 2–2 decider you pick who duels.' },
 };
 const FEATURE_IDS = Object.keys(UNLOCKS) as Feature[];
@@ -188,20 +193,9 @@ export class App {
     this.root.querySelector('.main')?.scrollTo({ top: 0 });
   }
 
-  /** Last tab seen per section, so Team reopens on Tactics if you left it there. */
-  private lastTab: Partial<Record<number, Screen>> = {};
-  /** A nav button: back to the tab you left, or to the first tab if you are already there. */
-  private goSection(i: number): void {
-    const tabs = this.visibleTabs(i);
-    if (!tabs.length) return;
-    const first = tabs[0][0];
-    const last = this.lastTab[i];
-    this.go(sectionOf(this.screen) === i || !last || this.lockOf(last) ? first : last);
-  }
-
-  /** A section's tabs that are open right now. */
-  private visibleTabs(i: number): [Screen, string, string][] {
-    return NAV[i].tabs.filter(([s]) => !this.lockOf(s));
+  /** The dock tiles that are open right now (locked systems stay hidden). */
+  private dockItems(): DockItem[] {
+    return DOCK.filter((d) => !this.lockOf(d.screen));
   }
 
   /** Only careers started with onboarding lock anything; older saves and season 2+ see everything. */
@@ -263,8 +257,10 @@ export class App {
   private hotkey(e: KeyboardEvent): void {
     if (!this.career || this.inMatch || document.querySelector('.modal-backdrop')) return;
     if ((e.target as HTMLElement).tagName === 'INPUT') return;
-    const n = Number(e.key);
-    if (n >= 1 && n <= NAV.length) this.goSection(n - 1);
+    if (!/^[0-9]$/.test(e.key)) return;
+    // 1–9 then 0 for the tenth tile, in dock order.
+    const item = this.dockItems()[e.key === '0' ? 9 : Number(e.key) - 1];
+    if (item) this.go(item.screen);
   }
 
   // -------------------------------------------------------------- title --
@@ -299,7 +295,7 @@ export class App {
       h('div.logo', null, h('span.l1', null, 'CHI'), h('span.l2', null, 'LEAGUE')),
       h('div.tag', null, 'Take the worst 3v3 bending team in the land from a muddy fish-market pit to the Grand Arena. Draft. Train. Coach. Or jump in and bend yourself.'),
       menu,
-      h('div.foot', null, 'An original pro-bending management game · keys 1–6 switch screens · Esc pauses'),
+      h('div.foot', null, 'An original pro-bending management game · number keys switch screens · Esc pauses'),
     ));
   }
 
@@ -464,34 +460,53 @@ export class App {
       if (t) toast(`${display(c.benders[id])} is now a ${TIER_INFO[t].name}! ${t === 'legend' ? 'The crown fits.' : 'Look at that shine.'}`, 'good', TIER_INFO[t].icon);
     }
     const offers = c.flags.sponsorOffer && c.sponsors.length < 2;
-    const badges: Record<string, string> = {
-      Training: this.canUnlock() ? '✦' : c.trainingPoints > 0 && c.phase !== 'offseason' ? String(c.trainingPoints) : '',
-      Club: offers ? '!' : '',
-      Transfers: openBids(c).length ? String(openBids(c).length) : c.phase === 'offseason' ? '!' : '',
+    const live = c.phase !== 'offseason';
+    const bids = openBids(c).length;
+    const badges: Partial<Record<Screen, string>> = {
+      train: c.trainingPoints > 0 && live ? String(c.trainingPoints) : '',
+      tree: this.canUnlock() ? '✦' : '',
+      club: offers ? '!' : '',
+      scout: bids ? String(bids) : c.phase === 'offseason' ? '!' : '',
     };
-    const here = sectionOf(this.screen);
     const played = c.fixtures.filter((f) => f.result && (f.home === c.playerTeam || f.away === c.playerTeam)).sort((a, b) => a.week - b.week);
     const form = played.slice(-5).map((f) => f.result!.winner === c.playerTeam);
     const weeks = seasonWeeks(c);
-    const clubCard = h('div.club-card', null,
-      h('div.cc-top', null, html(crest(me.name, me.colors, 38)), h('div', { style: 'min-width:0' },
-        h('div.cc-name', null, me.mascot),
-        h('div.cc-sub', null, `${LEAGUES[c.tier].short} · S${c.season}`))),
-      h('div.cc-prog', null, h('span', null, c.phase === 'offseason' ? 'Off-season' : c.phase === 'playoffs' ? 'Playoffs' : `Wk ${c.week}/${weeks}`),
-        bar(c.phase === 'season' ? c.week - 1 : weeks, weeks)),
-      h('div.form-dots', { title: 'Last five results' }, ...Array.from({ length: 5 }, (_, i) => {
+    const items = this.dockItems();
+    const dock = h('nav.dock', { 'aria-label': 'Screens' }, ...items.flatMap((d, i) => {
+      const on = this.screen === d.screen;
+      const key = i < 9 ? String(i + 1) : i === 9 ? '0' : '';
+      const btn = h(`button.dock-btn${on ? '.on' : ''}`, {
+        style: `--tint:${d.tint}`, 'data-hint': d.hint, 'aria-label': `${d.label}: ${d.hint}`, 'aria-current': on ? 'page' : null,
+        onclick: () => this.go(d.screen),
+      },
+      h('span.dock-ico', null, d.icon),
+      h('span.dock-lbl', null, d.label),
+      key ? h('span.dock-key', null, key) : null,
+      badges[d.screen] ? h('span.dock-badge', null, badges[d.screen]!) : null);
+      return i > 0 && items[i - 1].group !== d.group ? [h('i.dock-gap'), btn] : [btn];
+    }));
+    // The hover hint: one bubble above whichever tile the mouse is on (mouse only; touch has the labels).
+    document.querySelector('.dock-tip')?.remove();
+    const showTip = (e: PointerEvent) => {
+      document.querySelector('.dock-tip')?.remove();
+      const btn = (e.target as HTMLElement).closest<HTMLElement>('.dock-btn');
+      if (!btn || e.pointerType !== 'mouse') return;
+      const r = btn.querySelector('.dock-ico')!.getBoundingClientRect();
+      document.body.append(h('div.dock-tip', { style: `left:${r.left + r.width / 2}px;top:${r.top - 12}px` }, btn.dataset.hint ?? ''));
+    };
+    dock.addEventListener('pointerover', showTip);
+    dock.addEventListener('pointerleave', () => document.querySelector('.dock-tip')?.remove());
+    dock.addEventListener('click', () => document.querySelector('.dock-tip')?.remove());
+    // The season at a glance: week progress and the last five results, in the top bar.
+    const season = h('div.season-pill', { title: 'Season progress and last five results' },
+      h('span.sp-wk', null, c.phase === 'offseason' ? 'Off-season' : c.phase === 'playoffs' ? 'Playoffs' : `Week ${c.week}/${weeks}`),
+      bar(c.phase === 'season' ? c.week - 1 : weeks, weeks),
+      h('div.form-dots', null, ...Array.from({ length: 5 }, (_, i) => {
         const r = form[i - (5 - form.length)];
         return h(`i${r === undefined ? '' : r ? '.w' : '.l'}`, null, r === undefined ? '·' : r ? 'W' : 'L');
       })));
-    const nav = h('nav.nav', null,
-      clubCard,
-      ...NAV.map((n, i) => this.visibleTabs(i).length === 0 ? null
-        : h(`button${here === i ? '.on' : ''}`, { onclick: () => this.goSection(i), title: `${n.label} (key ${i + 1})` },
-          h('span.ico', null, n.icon), h('span', null, n.label), badges[n.label] ? h('span.badge', null, badges[n.label]) : null)),
-      h('div.spacer'),
-      h('button.nav-extra', { onclick: () => { ui.click(); this.settingsModal(); } }, h('span.ico', null, '⚙️'), h('span', null, 'Settings')),
-      h('button.nav-extra', { onclick: () => { ui.back(); this.title(); } }, h('span.ico', null, '🚪'), h('span', null, 'Title')),
-    );
+    const roundBtn = (icon: string, label: string, fn: () => void) =>
+      h('button.round-btn', { onclick: fn, title: label, 'aria-label': label }, icon);
     const chip = (key: string, icon: string, value: number, label: string, title: string, extra = '') => {
       const changed = this.lastChips[key] !== undefined && this.lastChips[key] !== value;
       this.lastChips[key] = value;
@@ -501,30 +516,29 @@ export class App {
       h('div.brand', null, html(crest(me.name, me.colors, 34)), h('div', { style: 'min-width:0' },
         h('div.team-name', null, me.name),
         h('div.league-name', null, `${LEAGUES[c.tier].name} · Season ${c.season}`))),
+      season,
       h('div.res', null,
         chip('money', '💰', c.money, 'coins', 'Coins', c.money < 0 ? '.pulse' : ''),
-        chip('fans', '👥', c.fans, 'fans', 'Fans'),
-        h('button.help-btn', { onclick: () => this.showTip(), title: 'What is this screen?', 'aria-label': 'Help for this screen' }, '?')),
+        chip('fans', '👥', c.fans, 'fans', 'Fans')),
+      h('div.round-btns', null,
+        h('button.round-btn.help', { onclick: () => this.showTip(), title: 'What is this screen?', 'aria-label': 'Help for this screen' }, '?'),
+        roundBtn('⚙️', 'Settings', () => { ui.click(); this.settingsModal(); }),
+        roundBtn('🚪', 'Back to title', () => { ui.back(); this.title(); })),
     );
     const main = h('main.main', null, this.screenEl());
     this.root.className = '';
-    this.root.replaceChildren(h('div.shell', { style: `--club:${me.colors.primary};--club2:${me.colors.secondary}` }, topbar, nav, main));
+    this.root.replaceChildren(h('div.shell.docked', { style: `--club:${me.colors.primary};--club2:${me.colors.secondary}` }, topbar, main, dock));
     // After any results or season modals have had a chance to open.
     window.setTimeout(() => this.announceUnlocks(), 700);
   }
 
   private screenEl(): HTMLElement {
     if (this.lockOf(this.screen)) this.screen = 'hub';
-    const i = sectionOf(this.screen);
-    this.lastTab[i] = this.screen;
     const inner = this.tabEl(this.screen);
-    // At most one strip above the content: the tab row (if there is more than one tab open),
-    // then a single line that is either the first-visit tip or the points summary.
+    // At most one strip above the content: the first-visit tip or the points summary.
     const strip = this.tipBanner() ?? this.pointsBar();
-    const tabs = this.visibleTabs(i);
-    if (tabs.length < 2) { if (strip) inner.prepend(strip); return inner; }
-    inner.classList.remove('screen');
-    return h('div.screen.sectioned', null, this.tabBar(tabs), strip, inner);
+    if (strip) inner.prepend(strip);
+    return inner;
   }
 
   private tabEl(s: Screen): HTMLElement {
@@ -542,17 +556,9 @@ export class App {
     }
   }
 
-  private tabBar(tabs: [Screen, string, string][]): HTMLElement {
-    const c = this.c;
-    const dot = (k: Screen) => k === 'tree' && this.canUnlock() ? h('i.dojo-dot', null, '✦')
-      : k === 'train' && c.trainingPoints > 0 && c.phase !== 'offseason' ? h('i.dojo-dot', null, String(c.trainingPoints)) : null;
-    return h('div.dojo-tabs', null, ...tabs.map(([k, icon, label]) =>
-      h(`button${this.screen === k ? '.on' : ''}`, { onclick: () => this.go(k) }, h('span', null, icon), h('b', null, label), dot(k))));
-  }
-
   /** Training and Skill Points as one short line, only on the screens that spend them. */
   private pointsBar(): HTMLElement | null {
-    const training = sectionOf(this.screen) === sectionOf('train');
+    const training = this.screen === 'train' || this.screen === 'tree';
     if (!training && this.screen !== 'moves') return null;
     const c = this.c;
     return h('div.points-line', null,
@@ -573,7 +579,7 @@ export class App {
     const steps: [() => HTMLElement | null, string, string][] = [
       [() => null, `Welcome, coach!`, `Meet the ${this.me.name}: three benders, zero trophies and a home ring behind a fish market. Here's a quick look around.`],
       [() => this.root.querySelector('.hero'), 'Your next match', 'Every week you play one match. Press Play match to watch it, play it yourself, or skip to the result. Finish top 2 to go up a league.'],
-      [() => this.root.querySelector('.nav'), 'Your club', 'Your squad and the league table live here. A new part of the club opens every week or so. You will get a "NEW!" card when it does.'],
+      [() => this.root.querySelector('.dock'), 'Your club', 'Every screen is one tap away down here: your squad, the league table and more. A new tile appears every week or so, with a "NEW!" card when it does.'],
     ];
     let i = 0;
     const layer = h('div.coach-layer');

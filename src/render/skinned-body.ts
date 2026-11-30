@@ -27,6 +27,8 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import type { ElementId } from '@/data/elements';
 import type { Rig } from './rig';
+import { cel, CEL_RAMP } from './materials';
+export { cel, CEL_RAMP };
 
 const MODEL_URL = `${import.meta.env.BASE_URL}models/`;
 const HAIR_FILES = ['hair_buzzed', 'hair_buzzedfemale', 'hair_long', 'hair_simpleparted', 'hair_buns', 'hair_beard', 'eyebrows_regular', 'eyebrows_female'] as const;
@@ -120,30 +122,136 @@ export interface SkinLook {
   elementColor: number;
 }
 
-/** Element silhouettes: how the kit is cut, before any gear is hung on it. */
-const CUT: Record<ElementId, { sleeve: number; pantsEnd: 'ankle' | 'shin'; wraps: number }> = {
-  fire: { sleeve: 0, pantsEnd: 'ankle', wraps: 1 },
-  water: { sleeve: 0.34, pantsEnd: 'shin', wraps: 1 },
-  earth: { sleeve: 0.3, pantsEnd: 'ankle', wraps: 0 },
-  air: { sleeve: 0.78, pantsEnd: 'ankle', wraps: 0 },
+/**
+ * Element silhouettes: how the kit is cut, before any gear is hung on it.
+ * hem: how far the tunic falls below the sash. flare: how wide a sleeve opens
+ * toward its cuff. yoke: a contrasting shoulder yoke (air nomad style).
+ */
+const CUT: Record<ElementId, { sleeve: number; pantsEnd: 'ankle' | 'shin'; wraps: number; hem: number; flare: number; yoke: number }> = {
+  fire: { sleeve: 0, pantsEnd: 'ankle', wraps: 1, hem: 0.12, flare: 0, yoke: 0 },
+  water: { sleeve: 0.36, pantsEnd: 'shin', wraps: 1, hem: 0.16, flare: 0.008, yoke: 0 },
+  earth: { sleeve: 0.32, pantsEnd: 'ankle', wraps: 0, hem: 0.18, flare: 0.012, yoke: 0 },
+  air: { sleeve: 0.8, pantsEnd: 'ankle', wraps: 0, hem: 0.13, flare: 0.03, yoke: 1 },
 };
+
+/**
+ * Painted-series palette: dyed cloth, never neon. Saturation is pulled down and
+ * lightness held in a band; trousers share the tunic's hue but sit lighter and
+ * greyer than before, so legs read as cloth instead of a black void.
+ */
+const muteLook = (look: SkinLook): SkinLook => {
+  const hsl = { h: 0, s: 0, l: 0 };
+  const tone = (hex: number, sat: number, lMin: number, lMax: number, lSet?: number) => {
+    new THREE.Color(hex).getHSL(hsl);
+    return new THREE.Color().setHSL(hsl.h, hsl.s * sat, lSet ?? THREE.MathUtils.clamp(hsl.l, lMin, lMax)).getHex();
+  };
+  return {
+    ...look,
+    shirt: tone(look.shirt, 0.85, 0.24, 0.5),
+    pants: new THREE.Color(tone(look.shirt, 0.3, 0, 1, 0.24)).lerp(new THREE.Color(0x3e3730), 0.6).getHex(),
+    elementColor: tone(look.elementColor, 0.82, 0.3, 0.6),
+  };
+};
+
+/** Tunic skirt length below the sash, as a share of the waist-to-knee drop. */
+const SKIRT: Record<ElementId, number> = { fire: 0.58, water: 0.85, earth: 0.68, air: 0.78 };
 
 interface Landmarks {
   waist: number; chest: number; neck: number; emblem: number; knee: number; ankle: number;
   armX: number; elbowX: number; wristX: number; armY: number; hipX: number; side: number;
 }
 
+
+/** Ink line colour and thickness (bind-space metres) of the inverted-hull outline. */
+const INK = 0x1b1320;
+const LINE = 0.0075;
+/** Slightly larger heads read as stylised, animated-series proportions. */
+const HEAD_SCALE = 1.07;
+/** The base meshes have long, realistic necks; these pull the head down onto the shoulders. */
+const NECK_SHRINK: Record<string, number> = { neck_01: 0.85, Head: 0.78 };
+
 /**
- * The kit is painted onto the skin in the body's bind pose (a T-pose, metres,
- * y up), so every cut follows real anatomy: a jersey with side panels in the
- * trim colour, an element emblem on the chest, a belt, trousers with a side
- * stripe, wraps and shoes. The texture's own shading (muscle, folds) carries
- * through the cloth so it reads as a fitted league kit, not flat paint.
+ * Shared by the kit and its outline: which part of the costume a bind-pose
+ * point falls in, and how far the cloth stands off the body there. Pushing the
+ * cloth out along the normal turns painted-on spandex into a loose tunic that
+ * flares below the sash and baggy trousers gathered at the shin.
  */
-const kitMaterial = (map: THREE.Texture, mean: THREE.Color, look: SkinLook, mark: Landmarks): THREE.MeshStandardMaterial => {
+const KIT_GLSL = /* glsl */ `
+uniform vec3 uSkin, uMean, uShirt, uPants, uTrim, uAccent, uWrap, uShoe, uRim;
+uniform float uSleeve, uWraps, uWaist, uNeck, uEmblem, uPantsEnd, uAnkle, uArmX, uWristX, uArmY, uHipX, uSide, uHem, uFlare, uYoke;
+// A stand collar wraps the base of the neck, like a wrap tunic's.
+float kitCollar() { return uNeck + 0.03; }
+// 0 skin, 1 tunic, 2 trousers, 3 arm wraps, 4 shin wraps, 5 shoes
+int kitZone(vec3 bp, out float along, out bool arm) {
+  float ax = abs(bp.x);
+  arm = ax > uArmX && bp.y > uArmY - 0.2;
+  along = arm ? (ax - uArmX) / max(uWristX - uArmX, 0.05) : 0.0;
+  if (bp.y < uAnkle) return 5;
+  if (arm) {
+    if (along < uSleeve) return 1;
+    if (uWraps > 0.5 && along > 0.7 && along < 1.04) return 3;
+    return 0;
+  }
+  if (bp.y > uWaist - uHem && bp.y < kitCollar()) return 1;
+  if (bp.y <= uWaist && bp.y > uPantsEnd) return 2;
+  if (bp.y <= uPantsEnd && uWraps > 0.5) return 4;
+  return 0;
+}
+// Angle around the nearest limb or the trunk, for fold placement.
+float kitAround(vec3 bp, bool leg) {
+  float cx = leg ? sign(bp.x) * uHipX : 0.0;
+  return atan(bp.z, bp.x - cx);
+}
+float kitPuff(vec3 bp) {
+  float along; bool arm;
+  int z = kitZone(bp, along, arm);
+  float sash = (!arm && z != 0 && abs(bp.y - uWaist) < 0.03) ? 0.02 : 0.0;
+  if (z == 1) {
+    if (arm) return 0.01 + uFlare * smoothstep(0.0, max(uSleeve, 0.01), along);
+    if (bp.y > uNeck - 0.02) return 0.008;
+    float hem = smoothstep(uWaist, uWaist - uHem, bp.y);
+    // Loose over the chest, blousing just above the sash (filling in the
+    // stomach, so the cloth hangs off the chest instead of clinging), flaring below it.
+    float blouse = (0.008 + 0.014 * step(0.0, bp.z)) * smoothstep(uWaist + 0.24, uWaist + 0.05, bp.y);
+    return max(sash, 0.012 + blouse + 0.026 * hem);
+  }
+  if (z == 2) {
+    float t = clamp((uWaist - bp.y) / max(uWaist - uPantsEnd, 0.05), 0.0, 1.0);
+    float bag = 0.04 * smoothstep(0.05, 0.55, t) * (1.0 - smoothstep(0.84, 1.0, t));
+    return max(sash, 0.02 + bag);
+  }
+  if (z == 3 || z == 4) return 0.007;
+  if (z == 5) return 0.006;
+  return 0.0;
+}
+// Which way the cloth stands off. On the trunk it leans toward a smooth
+// capsule around the spine, so the tunic drapes over the chest and belly
+// instead of following every curve of the sculpt.
+vec3 kitDir(vec3 bp, vec3 n) {
+  float along; bool arm;
+  int z = kitZone(bp, along, arm);
+  if (arm || (z != 1 && z != 2) || bp.y > uNeck - 0.02) return n;
+  float cx = z == 2 && bp.y < uWaist - 0.06 ? sign(bp.x) * uHipX : 0.0;
+  vec3 radial = vec3(bp.x - cx, 0.0, bp.z);
+  if (dot(radial, radial) < 1e-6) return n;
+  return normalize(mix(n, normalize(radial), z == 2 ? 0.0 : 0.6));
+}
+// Shading normal for cloth: a smooth tube around the trunk or each leg, so the
+// cel bands fall in broad painted shapes instead of tracing the muscles under it.
+vec3 kitShade(vec3 bp, vec3 n) {
+  float along; bool arm;
+  int z = kitZone(bp, along, arm);
+  if (arm || (z != 1 && z != 2) || bp.y > uNeck - 0.02) return n;
+  vec3 c = z == 2 && bp.y < uWaist - 0.06 ? vec3(sign(bp.x) * uHipX, 0.0, 0.0) : vec3(0.0);
+  vec3 radial = vec3(bp.x - c.x, 0.0, bp.z);
+  if (dot(radial, radial) < 1e-6) return n;
+  return normalize(mix(n, normalize(radial) + vec3(0.0, n.y * 0.5, 0.0), z == 2 ? 0.7 : 0.55));
+}
+`;
+
+const kitUniforms = (look: SkinLook, mark: Landmarks, mean: THREE.Color) => {
   const cut = CUT[look.element];
-  const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.72, metalness: 0 });
-  const uniforms = {
+  return {
     uSkin: { value: new THREE.Color(look.skin) },
     uMean: { value: mean.clone() },
     uShirt: { value: new THREE.Color(look.shirt) },
@@ -151,14 +259,17 @@ const kitMaterial = (map: THREE.Texture, mean: THREE.Color, look: SkinLook, mark
     uTrim: { value: new THREE.Color(look.trim) },
     uAccent: { value: new THREE.Color(look.elementColor) },
     uWrap: { value: new THREE.Color(look.wrap) },
-    uShoe: { value: new THREE.Color(0x17161c) },
-    uRim: { value: new THREE.Color(look.elementColor).lerp(new THREE.Color(0xffffff), 0.5).multiplyScalar(0.16) },
+    uShoe: { value: new THREE.Color(0x2a2226) },
+    uRim: { value: new THREE.Color(look.elementColor).lerp(new THREE.Color(0xffffff), 0.6).multiplyScalar(0.14) },
     uSleeve: { value: cut.sleeve },
     uWraps: { value: cut.wraps },
+    uHem: { value: cut.hem },
+    uFlare: { value: cut.flare },
+    uYoke: { value: cut.yoke },
     uWaist: { value: mark.waist },
     uNeck: { value: mark.neck },
     uEmblem: { value: mark.emblem },
-    uPantsEnd: { value: cut.pantsEnd === 'ankle' ? mark.ankle + 0.03 : mark.knee * 0.55 + mark.ankle * 0.45 },
+    uPantsEnd: { value: cut.pantsEnd === 'ankle' ? mark.ankle + 0.04 : mark.knee * 0.5 + mark.ankle * 0.5 },
     uAnkle: { value: mark.ankle },
     uArmX: { value: mark.armX },
     uWristX: { value: mark.wristX },
@@ -166,53 +277,110 @@ const kitMaterial = (map: THREE.Texture, mean: THREE.Color, look: SkinLook, mark
     uHipX: { value: mark.hipX },
     uSide: { value: mark.side },
   };
+};
+type KitUniforms = ReturnType<typeof kitUniforms>;
+
+/** Vertex hook shared by the kit and its outline: bind-space position, cloth pushed off the body. */
+const puffVertex = (shader: THREE.WebGLProgramParametersWithUniforms, uniforms: KitUniforms, line: string) => {
+  Object.assign(shader.uniforms, uniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>\n${KIT_GLSL}\nvarying vec3 vBind;`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>\nvBind = position;\ntransformed += kitDir(position, normal) * kitPuff(position) + normal * ${line};`);
+};
+
+/**
+ * The body in the style of a hand-painted animated series: flat skin with
+ * only a whisper of the sculpt's detail, soft cel bands, and a costume of
+ * flat colour blocks (wrap tunic with a crossover seam, stand collar and hem
+ * band, a sash in the element's colour, baggy trousers, wraps and slippers),
+ * with painted fold shadows where cloth gathers.
+ */
+const kitMaterial = (map: THREE.Texture, uniforms: KitUniforms): THREE.MeshToonMaterial => {
+  const mat = cel({ map });
   mat.userData.kit = uniforms;
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBind;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;');
+    puffVertex(shader, uniforms, '0.0');
+    shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = kitShade(position, objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-varying vec3 vBind;
-uniform vec3 uSkin, uMean, uShirt, uPants, uTrim, uAccent, uWrap, uShoe, uRim;
-uniform float uSleeve, uWraps, uWaist, uNeck, uEmblem, uPantsEnd, uAnkle, uArmX, uWristX, uArmY, uHipX, uSide;`)
+      .replace('#include <common>', `#include <common>\n${KIT_GLSL}\nvarying vec3 vBind;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
+float kitSkinMask = 0.0;
 {
   vec3 bp = vBind;
   float ax = abs(bp.x);
-  vec3 tex = diffuseColor.rgb;
-  vec3 skin = uSkin * clamp(tex / max(uMean, vec3(0.02)), vec3(0.45), vec3(1.6));
-  float rel = dot(tex, vec3(0.299, 0.587, 0.114)) / max(dot(uMean, vec3(0.299, 0.587, 0.114)), 0.02);
-  bool arm = ax > uArmX && bp.y > uArmY - 0.2;
-  float along = arm ? (ax - uArmX) / max(uWristX - uArmX, 0.05) : 0.0;
-  float cloth = 0.0;
-  vec3 kit = uShirt;
-  // Jersey: V-neck at the front, trim-coloured side panels.
-  float neckline = uNeck - (bp.z > 0.0 ? max(0.0, 0.075 - ax) * 1.4 : 0.0);
-  if (!arm && bp.y > uWaist && bp.y < neckline) { cloth = 1.0; kit = ax > uSide ? uTrim : uShirt; }
-  if (arm && along < uSleeve) { cloth = 1.0; kit = (uSleeve - along) < 0.07 ? uTrim : uShirt; }
-  // Trousers with a stripe down the outside of each leg.
-  if (!arm && bp.y <= uWaist && bp.y > uPantsEnd) { cloth = 1.0; kit = ax > uHipX + 0.075 ? uTrim : uPants; }
-  if (!arm && bp.y <= uWaist && bp.y > uPantsEnd && bp.y < uPantsEnd + 0.03) { kit = uTrim; }
-  // Element belt and chest emblem (a ring with a solid core).
-  if (!arm && abs(bp.y - uWaist) < 0.032) { cloth = 1.0; kit = uAccent; }
-  float em = length(vec2(bp.x, bp.y - uEmblem));
-  if (!arm && bp.z > 0.02 && bp.y > uWaist && (em < 0.022 || abs(em - 0.04) < 0.006)) { cloth = 1.0; kit = uAccent; }
-  // Hand wraps and shin wraps.
-  if (uWraps > 0.5 && arm && along > 0.8 && along < 1.04) { cloth = 1.0; kit = uWrap; }
-  if (uWraps > 0.5 && !arm && bp.y < uPantsEnd && bp.y > uAnkle) { cloth = 1.0; kit = uWrap * (0.85 + 0.15 * step(0.5, fract(bp.y * 38.0))); }
-  if (bp.y < uAnkle) { cloth = 1.0; kit = uShoe; }
-  float shade = clamp(mix(1.0, rel, 0.55), 0.55, 1.3);
-  diffuseColor.rgb = mix(skin, kit * shade, cloth);
+  float along; bool arm;
+  int z = kitZone(bp, along, arm);
+  float rel = luminance(diffuseColor.rgb) / max(luminance(uMean), 0.02);
+  bool head = !arm && bp.y > uNeck + 0.03;
+  vec3 col = uSkin * mix(1.0, clamp(rel, 0.62, 1.25), head ? 0.4 : 0.12);
+  float fold = 0.0;
+  if (z == 0) kitSkinMask = 1.0;
+  if (z == 1) {
+    col = uShirt;
+    if (arm) {
+      if (uSleeve - along < 0.07) col = uTrim;
+      // Creases bunching toward the cuff.
+      float a = atan(bp.z, bp.y - uArmY);
+      fold = smoothstep(0.82, 1.0, sin(a * 4.0 + along * 7.0)) * smoothstep(0.2, 0.9, along / max(uSleeve, 0.01));
+    } else {
+      if (bp.y > uNeck - 0.012) col = uTrim;
+      if (uYoke > 0.5 && bp.y > uNeck - 0.12) col = uTrim;
+      if (bp.y < uWaist - uHem + 0.028) col = uTrim;
+      // Crossover wrap seam from the right collar down to the left of the sash.
+      if (bp.z > 0.0 && bp.y > uWaist && bp.y < uNeck) {
+        float s = clamp((bp.y - uWaist) / max(uNeck - uWaist, 0.05), 0.0, 1.0);
+        if (abs(bp.x - mix(-0.1, 0.045, s)) < 0.013) col = uTrim;
+      }
+      // Folds radiate out from under the sash, above and below it.
+      float a = kitAround(bp, false);
+      float near = 1.0 - smoothstep(0.0, 0.13, abs(bp.y - uWaist));
+      fold = smoothstep(0.78, 1.0, sin(a * 9.0 + sin(bp.y * 20.0) * 0.6)) * near;
+    }
+  }
+  if (z == 2) {
+    col = uPants;
+    float t = clamp((uWaist - bp.y) / max(uWaist - uPantsEnd, 0.05), 0.0, 1.0);
+    float a = kitAround(bp, true);
+    // Long drape folds down the leg, gathered tight into the cuff.
+    float drape = smoothstep(0.8, 1.0, sin(a * 5.0 + bp.y * 6.0));
+    float gather = smoothstep(0.7, 1.0, sin(a * 11.0 + bp.y * 25.0)) * smoothstep(0.7, 0.95, t);
+    fold = max(drape * 0.7 * smoothstep(0.1, 0.4, t), gather);
+    if (bp.y < uPantsEnd + 0.022) { col = uTrim; fold = 0.0; }
+  }
+  if (z == 3) col = uWrap * (0.9 + 0.1 * step(0.5, fract(along * 16.0)));
+  if (z == 4) col = uWrap * (0.9 + 0.1 * step(0.5, fract(bp.y * 30.0 + ax * 6.0)));
+  if (z == 5) col = uShoe;
+  if (!arm && z != 0 && abs(bp.y - uWaist) < 0.03) { col = uAccent * (abs(bp.y - uWaist) > 0.021 ? 0.78 : 1.0); fold = 0.0; }
+  diffuseColor.rgb = col * (1.0 - 0.2 * fold);
 }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 {
   float rim = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
-  totalEmissiveRadiance += uRim * rim * rim * rim;
+  // Element-tinted rim on the cloth only; on bare skin it would read as a pink glow.
+  totalEmissiveRadiance += uRim * smoothstep(0.6, 0.85, rim) * (1.0 - 0.85 * kitSkinMask);
+  // Warm light through the skin lifts its shadows, so faces never go muddy.
+  totalEmissiveRadiance += kitSkinMask * uSkin * vec3(0.16, 0.1, 0.08);
 }`);
   };
-  mat.customProgramCacheKey = () => 'chi-kit';
+  mat.customProgramCacheKey = () => 'chi-kit-cel';
+  return mat;
+};
+
+/** Inverted-hull ink line that follows the same cloth as the kit. */
+const kitOutline = (uniforms: KitUniforms): THREE.MeshBasicMaterial => {
+  const mat = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
+  mat.onBeforeCompile = (shader) => puffVertex(shader, uniforms, LINE.toFixed(4));
+  mat.customProgramCacheKey = () => 'chi-kit-ink';
+  return mat;
+};
+
+/** A plain inverted-hull ink line for hair and gear. */
+const inkMaterial = (width: number): THREE.MeshBasicMaterial => {
+  const mat = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\ntransformed += normal * ${width.toFixed(4)};`);
+  };
+  mat.customProgramCacheKey = () => `chi-ink-${width}`;
   return mat;
 };
 
@@ -254,7 +422,8 @@ export interface SkinDrive {
 const LOCO = ['Idle', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop'] as const;
 /** Distance covered per cycle of each locomotion clip, in deck units. */
 const CYCLE: Record<(typeof LOCO)[number], number> = { Idle: 1, Walk_Loop: 1.9, Jog_Fwd_Loop: 3.3, Sprint_Loop: 4.9 };
-const IDLE_CLIP = 'Sword_Idle';
+/** An upright, hands-ready bender's stance (the sword idle crouched too low). */
+const IDLE_CLIP = 'Spell_Simple_Idle_Loop';
 const ONE_SHOT = ['Jump_Loop', 'Jump_Land', 'Hit_Chest', 'Hit_Head', 'Hit_Knockback', 'Death01', 'LayToIdle', 'Roll', 'Dance_Loop', 'Yes', 'Idle_FoldArms_Loop', 'NinjaJump_Idle_Loop'] as const;
 type Base = 'loco' | 'air' | 'land' | 'hit' | 'down' | 'getup' | 'celebrate';
 
@@ -265,7 +434,10 @@ const UP = new THREE.Vector3(0, 1, 0);
 export class SkinnedBody {
   /** Hangs under the driver's body group, so jumps, flips and squash carry over. */
   readonly container = new THREE.Group();
-  readonly materials: THREE.MeshStandardMaterial[] = [];
+  /** Lit materials (they take the execution glow). */
+  readonly materials: (THREE.MeshStandardMaterial | THREE.MeshToonMaterial)[] = [];
+  /** Ink lines and other unlit materials, disposed with the body. */
+  private readonly unlit: THREE.Material[] = [];
   /** Sockets that sit where the driver's joints sit, in the driver's own frame. */
   readonly anchors: Record<'neck' | 'spine' | 'handL' | 'handR', THREE.Object3D>;
 
@@ -292,6 +464,8 @@ export class SkinnedBody {
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private readonly hipsRest: THREE.Vector3;
+  /** Shortened local offsets for the neck and head bones. */
+  private readonly neckRest = new Map<number, THREE.Vector3>();
 
   private drive: SkinDrive | null = null;
   private pendingDt = 0;
@@ -305,6 +479,9 @@ export class SkinnedBody {
   private lastState = '';
   private wasGrounded = true;
   private hitFlip = false;
+  private hitName = 'Hit_Chest';
+  private backpedal = false;
+  private lift = 0;
   private celebrateClip = '';
   private readonly headPrev = new THREE.Quaternion();
   private headPrevValid = false;
@@ -315,6 +492,7 @@ export class SkinnedBody {
 
   constructor(private readonly rig: Rig, look: SkinLook, hipsRest: THREE.Vector3) {
     const a = assets!;
+    look = muteLook(look);
     this.hipsRest = hipsRest.clone();
     const src = look.female ? a.body.f : a.body.m;
     const model = cloneSkinned(src.scene) as THREE.Group;
@@ -374,6 +552,10 @@ export class SkinnedBody {
     this.clipPelvis.copy(this.bones[this.pelvis].position);
     this.restPelvisLocal.copy(this.bones[this.pelvis].position);
     this.restRootLocal.copy(this.bones[this.root].position);
+    for (const [name, k] of Object.entries(NECK_SHRINK)) {
+      const i = this.byName.get(name);
+      if (i !== undefined) this.neckRest.set(i, this.bones[i].position.clone().multiplyScalar(k));
+    }
 
     // Which humanoid side is the driver's L? The driver's L shoulder sits at +X.
     const lIsL = this.restBodyPos[idx('upperarm_l')].x > 0;
@@ -425,26 +607,37 @@ export class SkinnedBody {
       side: Math.abs(n('upperarm_l').x) * 0.72,
     };
 
-    // Materials: painted kit on the body, real eyes, tinted hair.
-    const kit = kitMaterial(look.female ? a.tex.f : a.tex.m, look.female ? a.texMean.f : a.texMean.m, look, mark);
-    const eyes = new THREE.MeshStandardMaterial({ map: a.tex.eye, roughness: 0.25 });
+    // Materials: cel-shaded kit with an ink line, real eyes, flat-shaded hair.
+    const uniforms = kitUniforms(look, mark, look.female ? a.texMean.f : a.texMean.m);
+    const kit = kitMaterial(look.female ? a.tex.f : a.tex.m, uniforms);
+    const ink = kitOutline(uniforms);
+    const hairInk = inkMaterial(LINE * 0.8);
+    const eyes = new THREE.MeshStandardMaterial({ map: a.tex.eye, roughness: 0.2 });
     const hairColor = new THREE.Color(look.hair);
-    const hair = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.85, side: THREE.DoubleSide });
-    const brows = new THREE.MeshStandardMaterial({ color: hairColor.clone().multiplyScalar(0.6), roughness: 0.9, side: THREE.DoubleSide });
+    const hair = cel({ color: hairColor, side: THREE.DoubleSide });
+    const brows = cel({ color: hairColor.clone().multiplyScalar(0.6), side: THREE.DoubleSide });
     this.materials.push(kit, eyes, hair, brows);
+    this.unlit.push(ink, hairInk);
     let bodyMesh: THREE.SkinnedMesh | null = null;
-    model.traverse((o) => {
-      const m = o as THREE.SkinnedMesh;
-      if (!m.isSkinnedMesh) return;
+    const skinned: THREE.SkinnedMesh[] = [];
+    model.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned.push(o as THREE.SkinnedMesh); });
+    for (const m of skinned) {
       const name = (m.material as THREE.Material).name;
       m.material = /eye/i.test(name) ? eyes : /hair/i.test(name) ? brows : kit;
-      if (m.material === kit) bodyMesh = m;
+      if (m.material === kit) {
+        bodyMesh = m;
+        const line = new THREE.SkinnedMesh(m.geometry, ink);
+        line.frustumCulled = false;
+        line.userData.shared = true;
+        m.parent!.add(line);
+        line.bind(m.skeleton, m.bindMatrix);
+      }
       m.castShadow = true;
       m.receiveShadow = true;
       m.frustumCulled = false;
       m.userData.shared = true;
-    });
-    const bindHair = (file: HairFile, material: THREE.Material) => {
+    }
+    const bindHair = (file: HairFile, material: THREE.Material, outline = false) => {
       let srcMesh: THREE.SkinnedMesh | null = null;
       a.hair[file].scene.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh && !srcMesh) srcMesh = o as THREE.SkinnedMesh; });
       const from = srcMesh as THREE.SkinnedMesh | null;
@@ -456,7 +649,15 @@ export class SkinnedBody {
       mesh.frustumCulled = false;
       mesh.userData.shared = true;
       (bodyMesh as THREE.SkinnedMesh).parent!.add(mesh);
-      mesh.bind(new THREE.Skeleton(bones, from.skeleton.boneInverses), from.bindMatrix);
+      const skeleton = new THREE.Skeleton(bones, from.skeleton.boneInverses);
+      mesh.bind(skeleton, from.bindMatrix);
+      if (outline) {
+        const line = new THREE.SkinnedMesh(from.geometry, hairInk);
+        line.frustumCulled = false;
+        line.userData.shared = true;
+        mesh.parent!.add(line);
+        line.bind(skeleton, from.bindMatrix);
+      }
     };
     bindHair(look.female ? 'eyebrows_female' : 'eyebrows_regular', brows);
     const style = look.style;
@@ -465,11 +666,11 @@ export class SkinnedBody {
         : style === 5 || style === 1 ? 'hair_buns'
           : style === 3 ? 'hair_simpleparted'
             : look.female ? 'hair_buzzedfemale' : 'hair_buzzed';
-    if (hairFile) bindHair(hairFile, hair);
-    if (look.beard && !look.female) bindHair('hair_beard', hair);
+    if (hairFile) bindHair(hairFile, hair, true);
+    if (look.beard && !look.female) bindHair('hair_beard', hair, true);
 
     // Element gear: hard silhouettes the painted kit cannot give.
-    this.buildGear(look, mark, idx, side);
+    this.buildGear(look, mark, idx, side, bodyMesh);
 
     // Sockets for effects, flair and cameras, placed where the driver's joints are.
     const socket = (bone: string, bodyPos: THREE.Vector3) => {
@@ -517,12 +718,14 @@ export class SkinnedBody {
   }
 
   /** Hard gear per element, hung on bones and authored in the model's own rest frame. */
-  private buildGear(look: SkinLook, mark: Landmarks, idx: (n: string) => number, side: (s: 'L' | 'R') => 'l' | 'r'): void {
-    const accent = new THREE.MeshStandardMaterial({ color: look.elementColor, roughness: 0.55, side: THREE.DoubleSide });
-    const trim = new THREE.MeshStandardMaterial({ color: look.trim, roughness: 0.45, metalness: 0.25, side: THREE.DoubleSide });
-    const shirt = new THREE.MeshStandardMaterial({ color: look.shirt, roughness: 0.8, side: THREE.DoubleSide });
-    const plate = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.elementColor).lerp(new THREE.Color(0x6b6156), 0.6), roughness: 0.7, metalness: 0.15, side: THREE.DoubleSide });
-    this.materials.push(accent, trim, shirt, plate);
+  private buildGear(look: SkinLook, mark: Landmarks, idx: (n: string) => number, side: (s: 'L' | 'R') => 'l' | 'r', body: THREE.SkinnedMesh | null): void {
+    const accent = cel({ color: look.elementColor, side: THREE.DoubleSide });
+    const trim = cel({ color: look.trim, side: THREE.DoubleSide });
+    const plate = cel({ color: new THREE.Color(look.elementColor).lerp(new THREE.Color(0x6b6156), 0.55), side: THREE.DoubleSide });
+    const cloth = cel({ vertexColors: true, side: THREE.DoubleSide });
+    const ink = inkMaterial(0.006);
+    this.materials.push(accent, trim, plate, cloth);
+    this.unlit.push(ink);
     // A holder whose frame is the model's native rest frame, riding a bone.
     const hang = (bone: string) => {
       const i = idx(bone);
@@ -534,23 +737,108 @@ export class SkinnedBody {
       this.bones[i].add(holder);
       return holder;
     };
-    const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; return m; };
+    const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, outline = false) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = true;
+      if (outline) m.add(new THREE.Mesh(geo, ink));
+      return m;
+    };
     const waist = mark.waist;
     const pelvisHolder = hang('pelvis');
-    // Every element wears a cinched belt; its colour is the element's.
-    const belt = mesh(new THREE.TorusGeometry(1, 0.16, 6, 28), accent);
-    belt.rotation.x = Math.PI / 2;
-    belt.scale.set(0.158, 0.118, 0.17);
-    belt.position.set(0, waist, -0.008);
-    pelvisHolder.add(belt);
-    const knot = mesh(new THREE.SphereGeometry(0.03, 10, 8), accent);
-    knot.position.set(0.07, waist, 0.11);
-    knot.scale.set(1.2, 0.9, 0.7);
+
+    // The waist as an ellipse, measured off the sculpt itself (bind space).
+    let rx = 0.15, rz = 0.11, cz = 0;
+    if (body) {
+      const pos = body.geometry.attributes.position;
+      let xMax = 0, zMin = Infinity, zMax = -Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i), x = pos.getX(i), z = pos.getZ(i);
+        if (Math.abs(y - waist) > 0.02 || Math.abs(x) > mark.hipX * 2.6) continue;
+        xMax = Math.max(xMax, Math.abs(x)); zMin = Math.min(zMin, z); zMax = Math.max(zMax, z);
+      }
+      if (xMax > 0.05 && zMax > zMin) { rx = xMax; rz = (zMax - zMin) / 2; cz = (zMin + zMax) / 2; }
+    }
+    // Stand the cloth off the painted tunic (which already puffs out ~2cm at the sash).
+    rx += 0.03; rz += 0.03;
+
+    // A real sash: a band of cloth around the waist with an ink line, tied on the hip.
+    const band = new THREE.CylinderGeometry(1, 1, 0.07, 32, 1, true);
+    band.scale(rx, 1, rz);
+    band.translate(0, waist, cz);
+    pelvisHolder.add(mesh(band, accent, true));
+    const knot = mesh(new THREE.SphereGeometry(0.032, 12, 10), accent, true);
+    knot.position.set(rx * 0.55, waist, cz + rz * 0.86);
+    knot.scale.set(1.25, 0.85, 0.7);
     pelvisHolder.add(knot);
-    // Sash tails (fire, water) and tabard panels (air) swing with the thighs.
+
+    // Tunic skirt: a front and a back flap split at the hips, flaring as they
+    // fall, trimmed at the hem. They swing with the thighs, so a kick lifts the front.
+    const drop = (waist - mark.knee) * SKIRT[look.element];
+    const shirtC = new THREE.Color(look.shirt), trimC = new THREE.Color(look.trim);
+    const flap = (front: boolean) => {
+      const seg = 14, rows = 6, half = 1.05;
+      const g = new THREE.PlaneGeometry(1, 1, seg, rows);
+      const p = g.attributes.position;
+      const colors: number[] = [];
+      const zEdge = front ? rz : -rz;
+      for (let i = 0; i < p.count; i++) {
+        const u = p.getX(i) + 0.5, v = 0.5 - p.getY(i); // u across, v down (0 at the sash)
+        const ang = (u - 0.5) * 2 * half;
+        const flare = 1 + 0.32 * v * v + 0.08 * v;
+        const x = Math.sin(ang) * rx * flare;
+        const z = (Math.cos(ang) * rz * flare - rz) * (front ? 1 : -1);
+        // Relative to the pivot on the sash's front (or back) edge.
+        p.setXYZ(i, front ? x : -x, -0.02 - v * drop, z);
+        const c = v > 0.86 ? trimC : shirtC;
+        colors.push(c.r, c.g, c.b);
+      }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      g.computeVertexNormals();
+      const pivot = new THREE.Group();
+      pivot.position.set(0, waist, cz + zEdge);
+      const m = mesh(g, cloth);
+      pivot.add(m);
+      pelvisHolder.add(pivot);
+      const l = side('L'), r = side('R');
+      this.panels.push({ mesh: m, thighs: [idx(`thigh_${l}`), idx(`calf_${l}`), idx(`thigh_${r}`), idx(`calf_${r}`)], sign: front ? 1 : -1 });
+    };
+    flap(true);
+    flap(false);
+
+    // Something along a forearm, from the elbow toward the wrist, in the native rest frame.
+    const forearm = (s: 'L' | 'R', from: number, to: number, geo: THREE.BufferGeometry, mat: THREE.Material) => {
+      const h = side(s);
+      const native = (bone: string) => this.restBodyPos[idx(bone)].clone().applyAxisAngle(UP, -Math.PI).divideScalar(this.scale);
+      const e = native(`lowerarm_${h}`), w = native(`hand_${h}`);
+      const dir = w.clone().sub(e);
+      const len = dir.length();
+      dir.normalize();
+      const m = mesh(geo, mat, true);
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      m.position.copy(e).addScaledVector(dir, len * (from + to) / 2);
+      m.scale.set(1, len * (to - from), 1);
+      hang(`lowerarm_${h}`).add(m);
+    };
+    if (look.element === 'air') {
+      // Wide nomad sleeves that bell out past the elbow.
+      for (const s of ['L', 'R'] as const) {
+        const g = new THREE.CylinderGeometry(0.095, 0.05, 1, 16, 1, true);
+        forearm(s, 0.0, 0.72, g, cloth);
+        const c = new THREE.Color(look.shirt), t = new THREE.Color(look.trim);
+        const col: number[] = [];
+        const pp = g.attributes.position;
+        for (let i = 0; i < pp.count; i++) { const cc = pp.getY(i) > 0.38 ? t : c; col.push(cc.r, cc.g, cc.b); }
+        g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      }
+    }
+    // Sash tails (fire, water, earth) and a front/back apron (air) swing with the thighs.
     const panel = (w: number, len: number, x: number, z: number, mat: THREE.Material, sign: number, tilt = 0) => {
-      const g = new THREE.PlaneGeometry(w, len, 1, 4);
+      const g = new THREE.PlaneGeometry(w, len, 1, 6);
       g.translate(0, -len / 2, 0);
+      // Taper toward the tail, so it reads as cloth and not as a card.
+      const pos = g.attributes.position;
+      for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) * (1 - 0.4 * (-pos.getY(i) / len)));
+      g.computeVertexNormals();
       const pivot = new THREE.Group();
       pivot.position.set(x, waist - 0.01, z);
       pivot.rotation.z = tilt;
@@ -561,29 +849,19 @@ export class SkinnedBody {
       this.panels.push({ mesh: m, thighs: [idx(`thigh_${l}`), idx(`calf_${l}`), idx(`thigh_${r}`), idx(`calf_${r}`)], sign });
     };
     if (look.element === 'fire') {
-      panel(0.05, 0.3, 0.09, 0.1, accent, 1, 0.12);
-      panel(0.045, 0.24, 0.115, 0.085, accent, 1, 0.22);
+      panel(0.05, 0.3, 0.085, 0.135, accent, 1, 0.12);
+      panel(0.045, 0.24, 0.11, 0.12, accent, 1, 0.22);
     } else if (look.element === 'water') {
-      panel(0.06, 0.48, 0.12, 0.05, accent, 1, 0.05);
-      panel(0.05, 0.42, 0.135, 0.0, trim, 1, 0.1);
-    } else if (look.element === 'air') {
-      panel(0.2, 0.42, 0, 0.125, shirt, 1);
-      panel(0.2, 0.42, 0, -0.12, shirt, -1);
-      const mantle = mesh(new THREE.TorusGeometry(1, 0.22, 6, 24), trim);
-      const neckHolder = hang('spine_03');
-      mantle.rotation.x = Math.PI / 2;
-      mantle.scale.set(0.12, 0.1, 0.16);
-      mantle.position.set(0, mark.neck - 0.035, -0.01);
-      neckHolder.add(mantle);
+      panel(0.06, 0.42, 0.125, 0.09, accent, 1, 0.05);
+      panel(0.05, 0.36, 0.14, 0.06, trim, 1, 0.1);
     } else if (look.element === 'earth') {
+      panel(0.055, 0.26, 0.09, 0.135, accent, 1, 0.1);
+    }
+    // Pro-bending wrist guards: a slim leather cuff with a trim band, not a bucket.
+    if (look.element === 'earth' || look.element === 'fire') {
       for (const s of ['L', 'R'] as const) {
-        const h = side(s);
-        const fore = hang(`lowerarm_${h}`);
-        const wx = this.restBodyPos[idx(`hand_${h}`)].clone().applyAxisAngle(UP, -Math.PI).x / this.scale;
-        const bracer = mesh(new THREE.CylinderGeometry(0.046, 0.04, 0.13, 12, 1, true), plate);
-        bracer.rotation.z = Math.PI / 2;
-        bracer.position.set(wx - Math.sign(wx) * 0.1, mark.armY, 0);
-        fore.add(bracer);
+        forearm(s, 0.62, 0.9, new THREE.CylinderGeometry(0.058, 0.052, 1, 14, 1, true), plate);
+        forearm(s, 0.86, 0.92, new THREE.CylinderGeometry(0.061, 0.061, 1, 14, 1, true), trim);
       }
     }
   }
@@ -626,9 +904,11 @@ export class SkinnedBody {
     const fwd = -drive.vz, side = drive.vx;
     const moving = this.speed > 0.4;
     const heading = Math.atan2(side, fwd);
-    const back = moving && Math.abs(heading) > 1.95;
+    // Hysteresis, so a diagonal backpedal never flips the legs back and forth.
+    const back = moving && Math.abs(heading) > (this.backpedal ? 1.6 : 2.15);
+    this.backpedal = back;
     let yawTarget = moving ? -(back ? wrapAngle(heading - Math.PI) : heading) : 0;
-    yawTarget = THREE.MathUtils.clamp(yawTarget, -1.15, 1.15);
+    yawTarget = THREE.MathUtils.clamp(yawTarget, -1.45, 1.45);
     this.yaw += (yawTarget - this.yaw) * rate(10);
     const s = this.speed;
     const idle = 1 - smoothstep(0.25, 1.4, s);
@@ -648,7 +928,7 @@ export class SkinnedBody {
     const rest = 1 - loco;
     if (base === 'air') weights.Jump_Loop = rest;
     if (base === 'land') weights.Jump_Land = rest;
-    if (base === 'hit') weights[this.hitClip(drive)] = rest;
+    if (base === 'hit') weights[this.hitName] = rest;
     if (base === 'down') weights.Death01 = rest;
     if (base === 'getup') weights.LayToIdle = rest;
     if (base === 'celebrate') weights[this.celebrateClip] = rest;
@@ -688,7 +968,14 @@ export class SkinnedBody {
       a.setEffectiveWeight(a.getEffectiveWeight());
       a.play();
     };
-    if (base === 'hit') { this.hitFlip = !this.hitFlip; restart(this.hitClip(drive), 1.15); }
+    if (base === 'hit') {
+      // Latch the reaction for the whole stagger, and fit the knockback into it,
+      // so it never swaps clips mid-hit or pops back up before it lands.
+      this.hitFlip = !this.hitFlip;
+      this.hitName = this.hitClip(drive);
+      restart(this.hitName, this.hitName === 'Hit_Knockback' ? 1.6 : 1.15);
+    }
+    if (base === 'air') restart('Jump_Loop');
     if (base === 'down') restart('Death01', 1.35, 0.15);
     if (base === 'getup') restart('LayToIdle', 1.7, 0.1);
     if (base === 'land') restart('Jump_Land', 1.6, 0.12);
@@ -728,7 +1015,8 @@ export class SkinnedBody {
     const counter = [0.4, 0.35, 0.25];
     ['spine_01', 'spine_02', 'spine_03'].forEach((name, k) => {
       const i = this.byName.get(name)!;
-      this.preSpine[k].setFromAxisAngle(UP, -yaw * counter[k]);
+      // A cast aims the chest itself, so the strafe counter-twist fades out under it.
+      this.preSpine[k].setFromAxisAngle(UP, -yaw * counter[k] * (1 - this.wUpper));
       // Hit flinch: lean away from the blow, mostly through the upper back.
       if (drive.flinchForward || drive.flinchSide) {
         const share = [0.25, 0.4, 0.35][k];
@@ -772,6 +1060,8 @@ export class SkinnedBody {
         this.headPrevValid = true;
       }
       b.quaternion.copy(local);
+      const short = this.neckRest.get(i);
+      if (short) b.position.copy(short);
       if (i === this.pelvis) {
         lp.copy(this.clipPelvis);
         if (this.force || this.wLower > 1e-3) {
@@ -787,16 +1077,19 @@ export class SkinnedBody {
     }
     this.pendingDt = 0;
     const headBone = this.bones[this.head];
-    headBone.scale.setScalar(Math.max(0.001, this.headScale));
+    headBone.scale.setScalar(Math.max(0.001, this.headScale) * HEAD_SCALE);
 
     // Plant the feet: the lowest sole goes to the deck.
+    // Eased rather than snapped, so leaving or touching the deck never pops the body.
     let lift = 0;
     if (drive.ground !== null) {
       let sole = Infinity;
       this.feet.forEach((f, k) => { sole = Math.min(sole, this.wp[f].y - this.footRestY[k]); });
       lift = drive.ground - sole;
     }
-    this.container.position.y = lift;
+    // Planted feet track the deck exactly; a fighter leaving it eases the offset out.
+    this.lift = snapHead || drive.ground !== null ? lift : this.lift + (lift - this.lift) * (1 - Math.exp(-drive.dt * 12));
+    this.container.position.y = this.lift;
 
     // Tabard and sash panels follow the thighs so they never vanish into a leg.
     for (const panel of this.panels) {
@@ -836,5 +1129,6 @@ export class SkinnedBody {
       if (m.isMesh && !m.userData.shared) m.geometry.dispose();
     });
     this.materials.forEach((m) => m.dispose());
+    this.unlit.forEach((m) => m.dispose());
   }
 }

@@ -180,7 +180,7 @@ export const CROUCH: Pose = {
 /* ================================================================== */
 
 /** Coiled back over the rear hand — the default wind-up for a thrown shot. */
-const COIL: Pose = {
+export const COIL: Pose = {
   spine: [0.02, 0.62, 0],
   neck: [0, -0.42, 0],
   shoulderL: [-0.95, 0.3, 0.42],
@@ -194,7 +194,7 @@ const COIL: Pose = {
 };
 
 /** The straight punch that follows COIL. */
-const PUNCH: Pose = {
+export const PUNCH: Pose = {
   spine: [0.1, -0.42, 0],
   neck: [0, 0.28, 0],
   shoulderL: [-0.5, 0.5, 0.34],
@@ -208,7 +208,7 @@ const PUNCH: Pose = {
 };
 
 /** Mirror of COIL, for the alternating hand in a chain. */
-const COIL_L: Pose = {
+export const COIL_L: Pose = {
   spine: [0.02, -0.62, 0],
   neck: [0, 0.42, 0],
   shoulderR: [-0.95, -0.3, -0.42],
@@ -221,7 +221,7 @@ const COIL_L: Pose = {
   kneeL: [-0.24, 0, 0],
 };
 
-const PUNCH_L: Pose = {
+export const PUNCH_L: Pose = {
   spine: [0.1, 0.42, 0],
   neck: [0, -0.28, 0],
   shoulderR: [-0.5, -0.5, -0.34],
@@ -235,7 +235,7 @@ const PUNCH_L: Pose = {
 };
 
 /** Both palms drawn to the hip, then driven out together. */
-const PALM_LOAD: Pose = {
+export const PALM_LOAD: Pose = {
   spine: [0.24, 0.34, 0],
   neck: [-0.1, -0.2, 0],
   shoulderL: [-0.15, 0.5, 0.5],
@@ -248,7 +248,7 @@ const PALM_LOAD: Pose = {
   kneeR: [-0.35, 0, 0],
 };
 
-const PALM_THRUST: Pose = {
+export const PALM_THRUST: Pose = {
   spine: [0.2, -0.15, 0],
   neck: [0.06, 0.1, 0],
   shoulderL: [-1.62, 0.14, 0.16],
@@ -262,7 +262,7 @@ const PALM_THRUST: Pose = {
 };
 
 /** Two-handed load overhead, for a mortar. */
-const LOB_LOAD: Pose = {
+export const LOB_LOAD: Pose = {
   spine: [-0.3, 0.3, 0],
   neck: [-0.34, 0, 0],
   shoulderL: [-2.5, 0.36, 0.34],
@@ -276,7 +276,7 @@ const LOB_LOAD: Pose = {
 };
 
 /** The heave that follows — whole body uncoiling upward and forward. */
-const LOB_THROW: Pose = {
+export const LOB_THROW: Pose = {
   spine: [0.36, -0.22, 0],
   neck: [0.16, 0.12, 0],
   shoulderL: [-1.15, 0.3, 0.3],
@@ -290,7 +290,7 @@ const LOB_THROW: Pose = {
 };
 
 /** Wound fully round for a haymaker — hips and shoulders loaded together. */
-const HAYMAKER_LOAD: Pose = {
+export const HAYMAKER_LOAD: Pose = {
   spine: [-0.12, 1.0, 0],
   neck: [0, -0.7, 0],
   shoulderR: [0.5, 0.9, -0.6],
@@ -303,7 +303,7 @@ const HAYMAKER_LOAD: Pose = {
   kneeR: [-0.4, 0, 0],
 };
 
-const HAYMAKER_SWING: Pose = {
+export const HAYMAKER_SWING: Pose = {
   spine: [0.2, -0.85, 0],
   neck: [0.05, 0.6, 0],
   shoulderR: [-1.5, -0.55, -0.3],
@@ -317,7 +317,7 @@ const HAYMAKER_SWING: Pose = {
 };
 
 /** Whip: arm drawn high and across, ready to crack down and around. */
-const WHIP_LOAD: Pose = {
+export const WHIP_LOAD: Pose = {
   spine: [-0.14, 0.7, -0.1],
   neck: [-0.16, -0.4, 0],
   shoulderR: [-2.2, 0.55, -0.4],
@@ -331,7 +331,7 @@ const WHIP_LOAD: Pose = {
 };
 
 /** The crack: arm snapped fully out and swept across the body. */
-const WHIP_CRACK: Pose = {
+export const WHIP_CRACK: Pose = {
   spine: [0.16, -0.75, 0.08],
   neck: [0, 0.5, 0],
   shoulderR: [-1.5, -0.75, -0.15],
@@ -345,7 +345,7 @@ const WHIP_CRACK: Pose = {
 };
 
 /** Wound up for a spin, weight on the back foot. */
-const SPIN_LOAD: Pose = {
+export const SPIN_LOAD: Pose = {
   spine: [0.1, 1.1, 0],
   neck: [0, -0.8, 0],
   shoulderL: [-1.3, 0.7, 0.5],
@@ -359,7 +359,7 @@ const SPIN_LOAD: Pose = {
 };
 
 /** The sweep: leg out, body turned through, arms trailing the rotation. */
-const SPIN_KICK: Pose = {
+export const SPIN_KICK: Pose = {
   spine: [0.05, -1.15, 0.2],
   neck: [0, 0.85, 0],
   shoulderL: [-1.35, -0.6, 0.9],
@@ -373,7 +373,7 @@ const SPIN_KICK: Pose = {
 };
 
 /** Fists raised overhead together. */
-const OVERHEAD_LOAD: Pose = {
+export const OVERHEAD_LOAD: Pose = {
   spine: [-0.34, 0, 0],
   neck: [-0.4, 0, 0],
   shoulderL: [-2.75, 0.2, 0.3],
@@ -387,7 +387,7 @@ const OVERHEAD_LOAD: Pose = {
 };
 
 /** Driven into the deck: deep squat, fists at the floor. */
-const OVERHEAD_SLAM: Pose = {
+export const OVERHEAD_SLAM: Pose = {
   spine: [0.75, 0, 0],
   neck: [0.3, 0, 0],
   shoulderL: [-0.3, 0.2, 0.24],
@@ -401,7 +401,7 @@ const OVERHEAD_SLAM: Pose = {
 };
 
 /** Hands low and flat, about to lift the ground. */
-const WALL_LOAD: Pose = {
+export const WALL_LOAD: Pose = {
   spine: [0.5, 0.1, 0],
   neck: [0.16, 0, 0],
   shoulderL: [-0.5, 0.3, 0.3],
@@ -415,7 +415,7 @@ const WALL_LOAD: Pose = {
 };
 
 /** Hands driven up: the slab comes with them. */
-const WALL_RAISE: Pose = {
+export const WALL_RAISE: Pose = {
   spine: [-0.24, 0.05, 0],
   neck: [-0.3, 0, 0],
   shoulderL: [-2.5, 0.25, 0.28],
@@ -429,7 +429,7 @@ const WALL_RAISE: Pose = {
 };
 
 /** Reaching out to seize something at range. */
-const GRASP_REACH: Pose = {
+export const GRASP_REACH: Pose = {
   spine: [0.2, 0.2, 0],
   neck: [0.05, -0.1, 0],
   shoulderL: [-1.7, 0.3, 0.2],
@@ -443,7 +443,7 @@ const GRASP_REACH: Pose = {
 };
 
 /** Fists clenched and hauled back to the chest — the pull. */
-const GRASP_PULL: Pose = {
+export const GRASP_PULL: Pose = {
   spine: [-0.2, 0.15, 0],
   neck: [-0.16, 0, 0],
   shoulderL: [-0.55, 0.6, 0.55],
@@ -457,7 +457,7 @@ const GRASP_PULL: Pose = {
 };
 
 /** Arms crossed over the chest before a burst outward. */
-const BURST_LOAD: Pose = {
+export const BURST_LOAD: Pose = {
   spine: [0.3, 0, 0],
   neck: [0.1, 0, 0],
   shoulderL: [-1.45, -0.5, 0.1],
@@ -471,7 +471,7 @@ const BURST_LOAD: Pose = {
 };
 
 /** Thrown wide open — the detonation. */
-const BURST_OPEN: Pose = {
+export const BURST_OPEN: Pose = {
   spine: [-0.34, 0, 0],
   neck: [-0.42, 0, 0],
   shoulderL: [-1.2, 0.2, 1.35],
@@ -485,7 +485,7 @@ const BURST_OPEN: Pose = {
 };
 
 /** Meditative, palms in, for a self-heal. */
-const MEDITATE: Pose = {
+export const MEDITATE: Pose = {
   spine: [-0.08, 0, 0],
   neck: [0.2, 0, 0],
   shoulderL: [-1.35, -0.35, 0.2],
@@ -499,7 +499,7 @@ const MEDITATE: Pose = {
 };
 
 /** Deep breath in, chest open, before a breath weapon. */
-const BREATH_LOAD: Pose = {
+export const BREATH_LOAD: Pose = {
   spine: [-0.4, 0, 0],
   neck: [-0.55, 0, 0],
   shoulderL: [-0.4, 0.3, 0.85],
@@ -513,7 +513,7 @@ const BREATH_LOAD: Pose = {
 };
 
 /** Folded forward, pouring it out. */
-const BREATH_OUT: Pose = {
+export const BREATH_OUT: Pose = {
   spine: [0.45, 0, 0],
   neck: [0.3, 0, 0],
   shoulderL: [-1.1, 0.4, 0.5],
@@ -527,7 +527,7 @@ const BREATH_OUT: Pose = {
 };
 
 /** Two fingers raised to the sky — the lightning wind-up. */
-const SKY_POINT: Pose = {
+export const SKY_POINT: Pose = {
   spine: [-0.35, 0.25, 0],
   neck: [-0.7, -0.15, 0],
   shoulderL: [-1.1, 0.55, 0.6],
@@ -541,7 +541,7 @@ const SKY_POINT: Pose = {
 };
 
 /** Two fingers driven out at the target — the release. */
-const SKY_STRIKE: Pose = {
+export const SKY_STRIKE: Pose = {
   spine: [0.3, -0.5, 0],
   neck: [0.1, 0.35, 0],
   shoulderL: [-0.45, 0.55, 0.4],
@@ -558,7 +558,7 @@ const SKY_STRIKE: Pose = {
  * A short flick from the wrist — a shot that is thrown, not punched. Keeps
  * Tide's shard from animating exactly like Ember's jab.
  */
-const FLICK_LOAD: Pose = {
+export const FLICK_LOAD: Pose = {
   spine: [-0.05, 0.45, 0],
   neck: [-0.1, -0.3, 0],
   shoulderR: [-1.85, 0.45, -0.3],
@@ -571,7 +571,7 @@ const FLICK_LOAD: Pose = {
   kneeR: [-0.26, 0, 0],
 };
 
-const FLICK_THROW: Pose = {
+export const FLICK_THROW: Pose = {
   spine: [0.2, -0.35, 0],
   neck: [0.05, 0.25, 0],
   shoulderR: [-1.5, -0.2, -0.12],
@@ -589,7 +589,7 @@ const FLICK_THROW: Pose = {
  * being. Reserved for ultimates, so they never animate like their basic
  * counterparts — an ultimate that looks like a normal shot is a wasted moment.
  */
-const SUMMON_LOAD: Pose = {
+export const SUMMON_LOAD: Pose = {
   spine: [-0.5, 0, 0],
   neck: [-0.75, 0, 0],
   shoulderL: [-2.9, 0.5, 0.8],
@@ -603,7 +603,7 @@ const SUMMON_LOAD: Pose = {
 };
 
 /** And driven down: whatever was summoned is now falling. */
-const SUMMON_DROP: Pose = {
+export const SUMMON_DROP: Pose = {
   spine: [0.62, 0, 0],
   neck: [0.34, 0, 0],
   shoulderL: [-0.9, 0.3, 0.42],
@@ -617,7 +617,7 @@ const SUMMON_DROP: Pose = {
 };
 
 /** Arms wide, chest open, holding a storm out in front of you. */
-const STORM_STANCE: Pose = {
+export const STORM_STANCE: Pose = {
   spine: [0.14, 0, 0],
   neck: [-0.12, 0, 0],
   shoulderL: [-1.5, 0.5, 0.95],
@@ -631,7 +631,7 @@ const STORM_STANCE: Pose = {
 };
 
 /** A flat overhand chop — the cut that Razor Gale makes. */
-const CHOP_LOAD: Pose = {
+export const CHOP_LOAD: Pose = {
   spine: [-0.28, 0.55, 0],
   neck: [-0.4, -0.35, 0],
   shoulderR: [-2.75, 0.3, -0.25],
@@ -644,7 +644,7 @@ const CHOP_LOAD: Pose = {
   kneeR: [-0.32, 0, 0],
 };
 
-const CHOP_CUT: Pose = {
+export const CHOP_CUT: Pose = {
   spine: [0.5, -0.45, 0],
   neck: [0.3, 0.3, 0],
   shoulderR: [-0.55, -0.15, -0.1],

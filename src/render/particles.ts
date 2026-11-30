@@ -24,7 +24,7 @@ import * as THREE from 'three';
 /** Particles draw on their own camera layer so the engine can render them after the scene. */
 export const PARTICLE_LAYER = 1;
 
-/** Cells of the sprite atlas (4×4). 0–7 are the flame flipbook. */
+/** Cells of the sprite atlas (4 wide × 8 tall). 0–7 are the flame flipbook. */
 export const SPRITE = {
   FLAME: 0,
   SPARK: 8,
@@ -35,6 +35,23 @@ export const SPRITE = {
   DUST: 13,
   RING: 14,
   CHIP: 15,
+  // Cel/anime cells: flat bands and hard edges, painted rather than glowing.
+  /** Four-point star glint: the sparkle on a clean hit. */
+  STAR: 16,
+  /** Long-armed cross flash with short diagonals: the instant of contact. */
+  CROSS: 17,
+  /** Thin tapered speed line; use with `stretch` so it runs along its motion. */
+  SPEEDLINE: 18,
+  /** Crescent slash arc, thick in the middle, knife-thin at the tips. */
+  SLASH: 19,
+  /** Cel water drop: teardrop head along +x, flat body band, white highlight. */
+  DROP2: 20,
+  /** Spiky impact burst. */
+  BURST: 21,
+  /** Flat two-tone cartoon cloud puff for dust and steam. */
+  PUFF: 22,
+  /** Jagged lightning kink: a short zig-zag spark. */
+  ZAP: 23,
 } as const;
 
 /** Colour/alpha-over-life ramps (rows of the ramp texture). */
@@ -234,7 +251,11 @@ export class ParticleSystem {
     return this.time;
   }
 
+  /** Share of requested particles actually spawned. Below 1 thins every burst so busy fights stay readable. */
+  static density = 0.55;
+
   emit(p: ParticleSpec): void {
+    if (ParticleSystem.density < 1 && Math.random() > ParticleSystem.density) return;
     const i = this.next;
     this.next = (this.next + 1) % CAPACITY;
     this.total++;
@@ -242,7 +263,7 @@ export class ParticleSystem {
     const o = i * 4;
     const [a0, a1, a2, a3, a4, a5, a6] = this.data;
     a0[o] = p.x; a0[o + 1] = p.y; a0[o + 2] = p.z; a0[o + 3] = this.time + (p.delay ?? 0);
-    a1[o] = p.vx ?? 0; a1[o + 1] = p.vy ?? 0; a1[o + 2] = p.vz ?? 0; a1[o + 3] = Math.max(0.01, p.life);
+    a1[o] = p.vx ?? 0; a1[o + 1] = p.vy ?? 0; a1[o + 2] = p.vz ?? 0; a1[o + 3] = Math.max(0.01, p.life * 0.8);
     a2[o] = p.size; a2[o + 1] = p.endSize ?? p.size; a2[o + 2] = p.rotation ?? 0; a2[o + 3] = p.spin ?? 0;
     a3[o] = p.gravity ?? 0; a3[o + 1] = p.drag ?? 0; a3[o + 2] = p.turbulence ?? 0; a3[o + 3] = p.floor ?? -1e4;
     this.color.setHex(p.color ?? 0xffffff);
@@ -373,7 +394,7 @@ vec3 positionAt(float age) {
 }
 
 vec2 cellUv(float cell, vec2 q) {
-  return vec2(mod(cell, 4.0) + q.x, 3.0 - floor(cell / 4.0) + q.y) * 0.25;
+  return vec2((mod(cell, 4.0) + q.x) * 0.25, (7.0 - floor(cell / 4.0) + q.y) * 0.125);
 }
 
 void main() {
@@ -522,12 +543,13 @@ const smooth = (a: number, b: number, x: number): number => {
 
 const CELL = 128;
 
-/** The 4×4 sprite atlas: rgb = interior detail (brightness), a = coverage. */
+/** The 4×8 sprite atlas: rgb = interior detail (brightness), a = coverage. */
 const buildAtlas = (): HTMLCanvasElement => {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = CELL * 4;
+  canvas.width = CELL * 4;
+  canvas.height = CELL * 8;
   const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(CELL * 4, CELL * 4);
+  const img = ctx.createImageData(CELL * 4, CELL * 8);
   const put = (cell: number, fn: (u: number, v: number) => [number, number]) => {
     const cx = (cell % 4) * CELL;
     const cy = Math.floor(cell / 4) * CELL;
@@ -622,6 +644,115 @@ const buildAtlas = (): HTMLCanvasElement => {
     const facet = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * 5);
     const shade = 0.4 + hash(facet, 3, 7) * 0.5;
     return [shade, smooth(edge + 0.04, edge - 0.04, r)];
+  });
+
+  // ---------------------------------------------------------- cel cells --
+  // Hard-edged shapes with stepped brightness: the fragment maps lum to
+  // 0.55–1.45× the tint, so lum 0.25 / 0.6 / 1.0 give three flat bands.
+  const band = (x: number): number => (x > 0.66 ? 1 : x > 0.33 ? 0.6 : 0.25);
+  const edgeAA = (d: number, w = 0.03): number => smooth(w, -w, d);
+
+  put(SPRITE.STAR, (u, v) => {
+    const w = v * 2 - 1;
+    // Astroid-like four-point star: |x|^p + |y|^p < 1 with p < 1.
+    const pw = 0.42;
+    const sx = Math.abs(u) / 0.98, sy = Math.abs(w) / 0.98;
+    const f = Math.pow(sx, pw) + Math.pow(sy, pw);
+    const inner = Math.pow(sx * 1.9, pw) + Math.pow(sy * 1.9, pw);
+    const a = edgeAA(f - 1, 0.04);
+    return [inner < 1 ? 1 : 0.6, a];
+  });
+
+  put(SPRITE.CROSS, (u, v) => {
+    const w = v * 2 - 1;
+    const r = Math.hypot(u, w);
+    const arm = (x: number, y: number, len: number, width: number) =>
+      edgeAA(Math.abs(y) - width * Math.max(0, 1 - Math.abs(x) / len), 0.012) * (Math.abs(x) < len ? 1 : 0);
+    const main = Math.max(arm(u, w, 1, 0.09), arm(w, u, 1, 0.09));
+    const d1 = (u + w) * Math.SQRT1_2, d2 = (u - w) * Math.SQRT1_2;
+    const diag = Math.max(arm(d1, d2, 0.42, 0.05), arm(d2, d1, 0.42, 0.05));
+    const core = edgeAA(r - 0.2, 0.02);
+    const a = Math.max(main, diag, core);
+    return [core > 0.5 || r < 0.35 ? 1 : 0.6, a];
+  });
+
+  put(SPRITE.SPEEDLINE, (u, v) => {
+    const w = v * 2 - 1;
+    // Head at +u, a needle tail toward -u.
+    const t = (u + 1) / 2;
+    const width = 0.16 * Math.pow(t, 0.7) * smooth(1, 0.86, t);
+    const a = edgeAA(Math.abs(w) - width, 0.02);
+    return [t > 0.55 ? 1 : 0.6, a];
+  });
+
+  put(SPRITE.SLASH, (u, v) => {
+    const w = v * 2 - 1;
+    // A crescent: the band between two offset circles, clipped to the upper arc.
+    const outer = Math.hypot(u, w + 0.55) - 1.12;
+    const inner = Math.hypot(u, w + 0.85) - 1.12;
+    const body = Math.max(outer, -inner);
+    const a = edgeAA(body, 0.025) * smooth(-0.15, 0.1, w + 0.35);
+    // Bright leading lip on the outer edge.
+    const lip = outer > -0.1 ? 1 : outer > -0.2 ? 0.6 : 0.25;
+    return [lip, a];
+  });
+
+  put(SPRITE.DROP2, (u, v) => {
+    const w = v * 2 - 1;
+    // Teardrop: round head centred at +0.35, tapering to a point at -0.95.
+    const hx = u - 0.3;
+    const headR = 0.55;
+    const t = Math.min(1, Math.max(0, (0.3 - u) / 1.25));
+    const radius = headR * (1 - t * t);
+    const dist = Math.hypot(hx > 0 ? hx : 0, w) - (hx > 0 ? headR : radius);
+    const a = edgeAA(dist, 0.03);
+    const inside = -dist;
+    let lum = inside > 0.14 ? 0.6 : 0.25;
+    const spec = Math.hypot(u - 0.48, w - 0.2);
+    if (spec < 0.13) lum = 1;
+    else if (Math.hypot(u - 0.2, w + 0.22) < 0.05) lum = 1;
+    return [lum, a];
+  });
+
+  put(SPRITE.BURST, (u, v) => {
+    const w = v * 2 - 1;
+    const r = Math.hypot(u, w);
+    const ang = Math.atan2(w, u);
+    // Eleven uneven spikes.
+    const spikes = 11;
+    const ph = ((ang / (Math.PI * 2)) * spikes) % 1;
+    const tri = 1 - Math.abs((ph < 0 ? ph + 1 : ph) * 2 - 1);
+    const idx = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * spikes);
+    const reach = 0.5 + 0.45 * (0.6 + hash(idx, 5, 9) * 0.4) * Math.pow(tri, 2.2);
+    const a = edgeAA(r - reach, 0.025);
+    return [band(1 - r / reach + 0.3), a];
+  });
+
+  put(SPRITE.PUFF, (u, v) => {
+    const w = v * 2 - 1;
+    // A cartoon cloud: union of a few discs, a flat lit top band and a flat
+    // shadowed underside.
+    const blobs: [number, number, number][] = [[0, 0, 0.55], [-0.42, -0.12, 0.38], [0.42, -0.1, 0.4], [0.15, 0.32, 0.36], [-0.22, 0.28, 0.32]];
+    let d = 9;
+    for (const [bx, by, br] of blobs) d = Math.min(d, Math.hypot(u - bx, w - by) - br);
+    const a = edgeAA(d, 0.03);
+    const lit = w + u * 0.25 > 0.05 ? 1 : w > -0.3 ? 0.6 : 0.25;
+    return [lit, a];
+  });
+
+  put(SPRITE.ZAP, (u, v) => {
+    const w = v * 2 - 1;
+    // Zig-zag along u: a polyline through jittered points.
+    const pts = [-1, -0.55, -0.15, 0.25, 0.62, 1].map((x, i) => [x, (i % 2 ? 1 : -1) * 0.32 * (i === 0 || i === 5 ? 0 : 1)]);
+    let d = 9;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+      const dx = bx - ax, dy = by - ay;
+      const t = Math.min(1, Math.max(0, ((u - ax) * dx + (w - ay) * dy) / (dx * dx + dy * dy)));
+      d = Math.min(d, Math.hypot(u - ax - dx * t, w - ay - dy * t));
+    }
+    const width = 0.075 * (1 - Math.abs(u) * 0.5);
+    return [d < width * 0.45 ? 1 : 0.6, edgeAA(d - width, 0.02)];
   });
 
   ctx.putImageData(img, 0, 0);

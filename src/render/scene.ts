@@ -9,6 +9,9 @@ import {
   glow,
   makeCourtTexture,
   makeSkyTexture,
+  makeSkylineTexture,
+  makeSunburstTexture,
+  cel,
   toon,
 } from './materials';
 
@@ -46,12 +49,12 @@ export class Stage {
   private readonly crowd: THREE.InstancedMesh;
   private readonly crowdUniforms = { uTime: { value: 0 }, uHype: { value: 0.25 } };
   private hype = 0;
-  private readonly pool: THREE.MeshStandardMaterial;
+  private readonly poolUniforms = { uTime: { value: 0 } };
 
   constructor() {
     // Denser than the old disc arena: the hall should swallow the far end of
     // the deck, which is what sells the scale of a long rectangle.
-    this.scene.fog = new THREE.FogExp2(PALETTE.fog, 0.016);
+    this.scene.fog = new THREE.FogExp2(PALETTE.fog, 0.012);
     this.scene.add(this.shakeRoot);
 
     this.scene.add(this.buildSky());
@@ -63,15 +66,13 @@ export class Stage {
 
     this.shakeRoot.add(this.buildRopes());
     this.shakeRoot.add(this.buildUnderstructure());
-    // League cameras roam the whole hall (sky, crane, broadcast), and the rig's
-    // steel sat across every high shot, so only its lights are kept.
-    const rig = this.buildRig();
-    rig.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.visible = false; });
-    this.shakeRoot.add(rig);
+    // League cameras roam the whole hall (sky, crane, broadcast), so nothing
+    // spans the court overhead: the lamps stand at the corners instead.
+    this.shakeRoot.add(this.buildLamps());
     const stands = this.buildStands();
     this.crowd = stands.crowd;
     this.shakeRoot.add(stands.group);
-    this.pool = this.buildPool();
+    this.buildPool();
 
     const { points, velocities } = this.buildEmbers();
     this.embers = points;
@@ -84,7 +85,7 @@ export class Stage {
       const seal = new THREE.Group();
       seal.position.set((i % 2 ? 1 : -1) * (W + 5), 6.5, (i < 2 ? -1 : 1) * (L + 4));
       for (let j = 0; j < 3; j++) {
-        const arc = new THREE.Mesh(new THREE.TorusGeometry(2.2 + j * 0.25, 0.025, 8, 96, Math.PI * 1.65), fire(color, 0.65));
+        const arc = new THREE.Mesh(new THREE.TorusGeometry(2.2 + j * 0.25, 0.025, 8, 96, Math.PI * 1.65), fire(color, 0.4));
         arc.rotation.z = j * 2.1;
         seal.add(arc);
       }
@@ -110,7 +111,7 @@ export class Stage {
     this.hype = Math.max(0, this.hype - dt * 0.35);
     this.crowdUniforms.uTime.value = elapsed;
     this.crowdUniforms.uHype.value = 0.22 + this.hype;
-    this.pool.emissiveIntensity = 0.55 + Math.sin(elapsed * 0.8) * 0.08;
+    this.poolUniforms.uTime.value = elapsed;
 
     // The edge warning pulses because falling off is a loss condition. It only
     // paints the two short ends now — the rails are safe.
@@ -132,12 +133,13 @@ export class Stage {
 
   // ------------------------------------------------------------------ //
 
-  private buildSky(): THREE.Mesh {
-    // Painted gradient dome. Nearly black at the top: this is an interior hall
-    // lit from a rig, not an open-air arena.
-    const geo = new THREE.SphereGeometry(160, 24, 16);
+  private buildSky(): THREE.Group {
+    // Painted dusk dome: deep indigo overhead, a warm amber band at the
+    // horizon where the harbour city sits. The hall is open to the evening.
+    const group = new THREE.Group();
+    const geo = new THREE.SphereGeometry(160, 32, 16);
     const mat = new THREE.MeshBasicMaterial({
-      map: makeSkyTexture('#05060a', '#0d0e16', '#1d1712'),
+      map: makeSkyTexture('#120f24', '#3a2a4a', '#2a1a22', 'rgba(255,160,90,0.55)'),
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
@@ -145,7 +147,26 @@ export class Stage {
     });
     const sky = new THREE.Mesh(geo, mat);
     sky.position.y = 20;
-    return sky;
+    group.add(sky);
+
+    // The skyline: three silhouette rings at different radii, so it slides
+    // with real parallax as the cameras move. Far ring first so the nearer
+    // ones draw over it.
+    const rings: [0 | 1 | 2, number, number, number][] = [[0, 150, 34, 2], [1, 128, 26, 3], [2, 108, 16, 4]];
+    rings.forEach(([layer, radius, height, repeat], i) => {
+      const tex = makeSkylineTexture(layer);
+      tex.repeat.set(repeat, 1);
+      const ring = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius, height, 64, 1, true),
+        new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, toneMapped: false }),
+      );
+      // Bottom edge sits just under the pool so no gap shows at low angles.
+      ring.position.y = -6 + height / 2;
+      ring.rotation.y = i * 1.3;
+      ring.renderOrder = -10 + i;
+      group.add(ring);
+    });
+    return group;
   }
 
   /**
@@ -169,7 +190,7 @@ export class Stage {
     // carries into the dark the way the reference does.
     const stripGeo = new THREE.PlaneGeometry(W * 2, 0.34);
     stripGeo.rotateX(-Math.PI / 2);
-    const centreStrip = new THREE.Mesh(stripGeo, fire(PALETTE.centreLine, 0.72));
+    const centreStrip = new THREE.Mesh(stripGeo, glow(PALETTE.centreLine, 0.72));
     centreStrip.position.y = 0.02;
     group.add(centreStrip);
 
@@ -177,7 +198,8 @@ export class Stage {
     // bounce you back, so painting them with the same lethal-edge tell was
     // teaching the exact opposite of how the arena now behaves. Two bands, one
     // behind each fighter, marking the ground that actually drops away.
-    const warningMaterial = fire(PALETTE.edge, 0.2);
+    const warningMaterial = glow(PALETTE.edge, 0.2);
+    warningMaterial.depthWrite = false;
     for (const side of [-1, 1]) {
       const bandGeo = new THREE.PlaneGeometry(W * 2, ARENA.edgeMargin);
       bandGeo.rotateX(-Math.PI / 2);
@@ -188,7 +210,7 @@ export class Stage {
       for (let x = -W + 2; x < W; x += 3) {
         const triangle = new THREE.Shape();
         triangle.moveTo(-0.35, 0); triangle.lineTo(0.35, 0); triangle.lineTo(0, 0.65); triangle.closePath();
-        const marker = new THREE.Mesh(new THREE.ShapeGeometry(triangle), new THREE.MeshBasicMaterial({ color: 0xffad66, side: THREE.DoubleSide, transparent: true, opacity: 0.8 }));
+        const marker = new THREE.Mesh(new THREE.ShapeGeometry(triangle), new THREE.MeshBasicMaterial({ color: 0xf2cf86, side: THREE.DoubleSide, transparent: true, opacity: 0.75 }));
         marker.rotation.x = -Math.PI / 2; marker.rotation.z = side > 0 ? Math.PI : 0;
         marker.position.set(x, 0.04, side * (L - 1.1)); group.add(marker);
       }
@@ -200,7 +222,7 @@ export class Stage {
     for (const side of [-1, 1]) {
       const kerbGeo = new THREE.PlaneGeometry(W * 2 + 0.36, 0.34);
       kerbGeo.rotateX(-Math.PI / 2);
-      const kerb = new THREE.Mesh(kerbGeo, fire(PALETTE.edge, 0.85));
+      const kerb = new THREE.Mesh(kerbGeo, glow(PALETTE.brass));
       kerb.position.set(0, 0.03, side * (L + 0.01));
       group.add(kerb);
     }
@@ -222,8 +244,19 @@ export class Stage {
    */
   private buildRopes(): THREE.Group {
     const group = new THREE.Group();
-    const postMat = toon(PALETTE.steelLight);
+    const postMat = toon(PALETTE.brass);
+    const capMat = toon(PALETTE.brassDark);
+    const lensMat = glow(PALETTE.cream, 0.95);
     const heights = [0.62, 1.24, 1.86];
+    // A stepped deco cap: three shrinking tiers and a lit finial, so each
+    // post reads as fitted metalwork rather than a stick.
+    const capGeo = mergeGeometries([
+      new THREE.BoxGeometry(0.34, 0.1, 0.34).translate(0, 2.0, 0),
+      new THREE.BoxGeometry(0.27, 0.1, 0.27).translate(0, 2.1, 0),
+      new THREE.BoxGeometry(0.2, 0.1, 0.2).translate(0, 2.2, 0),
+      new THREE.BoxGeometry(0.36, 0.08, 0.36).translate(0, 0.04, 0),
+    ])!;
+    const finialGeo = new THREE.OctahedronGeometry(0.1, 0).scale(1, 1.6, 1).translate(0, 2.38, 0);
 
     for (const side of [-1, 1]) {
       const x = side * (W + 0.35);
@@ -233,17 +266,22 @@ export class Stage {
         const post = new THREE.Mesh(
           loft(
             [
-              { y: 0, w: 0.16, d: 0.16 },
-              { y: 1.9, w: 0.13, d: 0.13 },
-              { y: 2.15, w: 0.2, d: 0.2 },
+              { y: 0, w: 0.22, d: 0.22 },
+              { y: 1.95, w: 0.17, d: 0.17 },
             ],
-            6,
+            8,
           ),
           postMat,
         );
         post.position.set(x, 0, t * L);
         post.castShadow = true;
         group.add(post);
+        const cap = new THREE.Mesh(capGeo, capMat);
+        cap.position.copy(post.position);
+        group.add(cap);
+        const finial = new THREE.Mesh(finialGeo, lensMat);
+        finial.position.copy(post.position);
+        group.add(finial);
       }
 
       // Ropes run in two spans, one per half, tinted to that half's team — so
@@ -252,7 +290,7 @@ export class Stage {
         const colour = half < 0 ? PALETTE.ropeCool : PALETTE.ropeWarm;
         for (const y of heights) {
           const rope = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.075, 0.075, L, 5, 1),
+            new THREE.CylinderGeometry(0.1, 0.1, L, 8, 1),
             toon(colour),
           );
           rope.rotation.x = Math.PI / 2;
@@ -262,8 +300,8 @@ export class Stage {
           // A dim sheath around each rope. Cheap, and it is what separates a
           // live rail from a piece of scenery at the far end of the deck.
           const sheath = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.15, 0.15, L, 5, 1),
-            fire(colour, 0.14),
+            new THREE.CylinderGeometry(0.17, 0.17, L, 6, 1),
+            fire(colour, 0.08),
           );
           sheath.rotation.x = Math.PI / 2;
           sheath.position.copy(rope.position);
@@ -275,26 +313,45 @@ export class Stage {
     return group;
   }
 
-  /** Everything below the court: timber apron, steel frame, legs. */
+  /**
+   * Everything below the court: a lacquered deco-green plinth with a gold
+   * band under the deck lip and gold pilasters down its faces.
+   */
   private buildUnderstructure(): THREE.Group {
     const group = new THREE.Group();
+    const gold = toon(PALETTE.brass);
 
-    // Pale timber apron immediately under the deck — the bright band that
-    // separates the lit court from the dark body of the structure.
+    // The lip immediately under the deck: the bright band that separates the
+    // lit court from the dark body of the structure.
     const apron = new THREE.Mesh(
       new THREE.BoxGeometry(W * 2 + 0.9, 0.85, L * 2 + 0.9),
-      toon(PALETTE.timberLight),
+      toon(PALETTE.decoGreen),
     );
     apron.position.y = -0.44;
     apron.receiveShadow = true;
     group.add(apron);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(W * 2 + 0.96, 0.12, L * 2 + 0.96), gold);
+    band.position.y = -0.14;
+    group.add(band);
 
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(W * 2 + 0.2, 2.6, L * 2 + 0.2),
-      toon(PALETTE.timber),
+      toon(PALETTE.decoGreenDark),
     );
     body.position.y = -2.1;
     group.add(body);
+
+    // Gold pilasters: vertical ribs on the long faces, a few on the ends.
+    const ribs: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      for (let z = -L; z <= L + 0.01; z += L / 4) {
+        ribs.push(new THREE.BoxGeometry(0.12, 2.5, 0.3).translate(side * (W + 0.14), -2.1, z));
+      }
+      for (const x of [-W * 0.6, 0, W * 0.6]) {
+        ribs.push(new THREE.BoxGeometry(0.3, 2.5, 0.12).translate(x, -2.1, side * (L + 0.14)));
+      }
+    }
+    group.add(new THREE.Mesh(mergeGeometries(ribs)!, gold));
 
     return group;
   }
@@ -302,99 +359,123 @@ export class Stage {
   /**
    * The pool the deck stands in. Ring-outs land here (the sim scores them at
    * y = -2.5), so the surface sits just below that.
+   *
+   * Painted toon water rather than a glossy plane: flat teal bands that drift,
+   * scrolling foam lines, and a white foam lip wherever the water meets the
+   * deck plinth or the stands. One unlit shader, no reflections.
    */
-  private buildPool(): THREE.MeshStandardMaterial {
-    const mat = new THREE.MeshStandardMaterial({ color: 0x0c3a5c, emissive: 0x0a4d7a, emissiveIntensity: 0.55, roughness: 0.15, metalness: 0.3 });
-    const geo = new THREE.PlaneGeometry((W + 9.5) * 2, (L + 12.5) * 2);
+  private buildPool(): void {
+    const deep = new THREE.Color(0x0e2f3a);
+    const mid = new THREE.Color(0x1b5662);
+    const light = new THREE.Color(0x3f8f8e);
+    const foam = new THREE.Color(0xd8efe4);
+    const halfX = W + 9.5;
+    const halfZ = L + 12.5;
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: this.poolUniforms.uTime,
+        uDeep: { value: deep }, uMid: { value: mid }, uLight: { value: light }, uFoam: { value: foam },
+        uInner: { value: new THREE.Vector2(W + 0.12, L + 0.12) },
+        uOuter: { value: new THREE.Vector2(halfX, halfZ) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vWorld;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uDeep, uMid, uLight, uFoam;
+        uniform vec2 uInner, uOuter;
+        varying vec2 vWorld;
+        float boxDist(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+        void main() {
+          vec2 p = vWorld;
+          float t = uTime;
+          // Two slow wave fields, posterised into flat bands.
+          float w = sin(p.x * 0.45 + t * 0.6 + sin(p.y * 0.3 + t * 0.4) * 1.6)
+                  + sin(p.y * 0.38 - t * 0.5 + sin(p.x * 0.25 - t * 0.3) * 1.4);
+          w = w * 0.25 + 0.5;
+          vec3 col = w < 0.38 ? uDeep : (w < 0.7 ? uMid : uLight);
+          // Scrolling foam strokes: thin broken lines riding the wave crests.
+          float crest = sin(p.x * 1.3 + p.y * 0.6 + t * 1.1 + sin(p.y * 0.9 + t) * 1.2);
+          float broken = step(0.2, sin(p.x * 0.7 - p.y * 1.1 + t * 0.7));
+          col = mix(col, uFoam, step(0.965, crest) * broken * 0.85);
+          // Edge foam where the water meets the plinth and the stands, with a
+          // wobbling lip so it reads as a painted line, not a hard border.
+          float lip = 0.16 * sin(p.x * 2.1 + p.y * 1.7 + t * 2.0);
+          float inner = boxDist(p, uInner);
+          float outer = -boxDist(p, uOuter);
+          float edge = min(inner, outer);
+          col = mix(col, uFoam, 1.0 - step(0.55 + lip, edge));
+          col = mix(col, uLight, (1.0 - step(1.25 + lip, edge)) * step(0.55 + lip, edge) * 0.7);
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const geo = new THREE.PlaneGeometry(halfX * 2, halfZ * 2);
     geo.rotateX(-Math.PI / 2);
     const pool = new THREE.Mesh(geo, mat);
     pool.position.y = -2.6;
-    pool.receiveShadow = true;
     this.shakeRoot.add(pool);
-    return mat;
   }
 
   /**
-   * The overhead lighting rig: a steel truss spanning the width above the
-   * centre line, carrying a bank of lamps aimed straight down at the court.
+   * Deco lamp standards at the four corners of the hall, outside the court.
    *
-   * This is the arena's key light and its strongest silhouette — the deck is
-   * bright, everything else falls off into the dark.
+   * Tall gold-trimmed green columns, each carrying a stepped lantern. Nothing
+   * spans the court, so the high league cameras keep a clean view of the deck.
    */
-  private buildRig(): THREE.Group {
+  private buildLamps(): THREE.Group {
     const group = new THREE.Group();
-    const steel = toon(PALETTE.steel);
-    const steelLight = toon(PALETTE.steelLight);
+    const green = toon(PALETTE.decoGreen);
+    const gold = toon(PALETTE.brass);
+    const goldDark = toon(PALETTE.brassDark);
 
-    // Two towers flanking the centre line.
-    for (const side of [-1, 1]) {
-      const x = side * (W + 5.5);
+    const column = mergeGeometries([
+      new THREE.BoxGeometry(1.2, 0.5, 1.2).translate(0, -2.35, 0),
+      new THREE.BoxGeometry(0.9, 0.4, 0.9).translate(0, -1.9, 0),
+      new THREE.CylinderGeometry(0.32, 0.4, 11, 8).translate(0, 3.8, 0),
+    ])!;
+    const rings = mergeGeometries([
+      new THREE.CylinderGeometry(0.46, 0.46, 0.18, 8).translate(0, 0.5, 0),
+      new THREE.CylinderGeometry(0.42, 0.42, 0.14, 8).translate(0, 6.5, 0),
+      new THREE.BoxGeometry(1.0, 0.2, 1.0).translate(0, 9.4, 0),
+      new THREE.BoxGeometry(0.7, 0.2, 0.7).translate(0, 12.9, 0),
+      new THREE.BoxGeometry(0.5, 0.2, 0.5).translate(0, 13.1, 0),
+      new THREE.ConeGeometry(0.12, 1.0, 6).translate(0, 13.7, 0),
+    ])!;
+    // The lantern: a tall lit glass box framed by gold fins.
+    const lanternGeo = new THREE.BoxGeometry(0.8, 3.2, 0.8).translate(0, 11.1, 0);
+    const finGeo = mergeGeometries(
+      [0, 1, 2, 3].map((i) => {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        return new THREE.BoxGeometry(0.1, 3.4, 0.1).translate(Math.cos(a) * 0.56, 11.1, Math.sin(a) * 0.56);
+      }),
+    )!;
 
-      const tower = new THREE.Mesh(
-        loft(
-          [
-            { y: -3, w: 1.5, d: 1.5 },
-            { y: 6, w: 1.0, d: 1.0 },
-            { y: 15, w: 0.75, d: 0.75 },
-          ],
-          4,
-        ),
-        steel,
-      );
-      tower.position.set(x, 0, 0);
-      tower.castShadow = true;
-      group.add(tower);
-
-      // Cross-bracing, which is what makes a tower read as a truss rather than
-      // a post at this distance.
-      for (let i = 0; i < 6; i++) {
-        const y = -1 + i * 2.7;
-        const brace = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.1, 0.16), steelLight);
-        brace.position.set(x, y + 1.35, 0);
-        brace.rotation.x = (i % 2 ? 1 : -1) * 0.62;
-        group.add(brace);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const base = new THREE.Vector3(sx * (W + 6.5), 0, sz * (L + 7.5));
+        const col = new THREE.Mesh(column, green);
+        col.position.copy(base);
+        col.castShadow = true;
+        group.add(col);
+        const trim = new THREE.Mesh(rings, gold);
+        trim.position.copy(base);
+        group.add(trim);
+        const fins = new THREE.Mesh(finGeo, goldDark);
+        fins.position.copy(base);
+        group.add(fins);
+        const housing = new THREE.Mesh(lanternGeo, glow(0xffe2a8, 0.92));
+        housing.position.copy(base);
+        group.add(housing);
+        this.lamps.push({ housing, phase: Math.random() * Math.PI * 2 });
       }
     }
-
-    // The spanning truss.
-    const chordLength = (W + 5.5) * 2;
-    for (const z of [-0.9, 0.9]) {
-      for (const y of [14.2, 16.4]) {
-        const chord = new THREE.Mesh(
-          new THREE.BoxGeometry(chordLength, 0.22, 0.22),
-          steelLight,
-        );
-        chord.position.set(0, y, z);
-        group.add(chord);
-      }
-    }
-    for (let i = 0; i <= 12; i++) {
-      const x = -chordLength / 2 + (i / 12) * chordLength;
-      const web = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.4, 0.14), steel);
-      web.position.set(x, 15.3, 0);
-      web.rotation.z = (i % 2 ? 1 : -1) * 0.5;
-      group.add(web);
-    }
-
-    // The lamp bank.
-    for (let i = 0; i < 7; i++) {
-      const x = (i / 6 - 0.5) * (W * 1.7);
-      const housing = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.62, 0.34, 0.7, 8, 1, true),
-        glow(PALETTE.lamp, 0.9),
-      );
-      housing.position.set(x, 13.6, 0);
-      group.add(housing);
-
-      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.4, 0.78, 8), steel);
-      shroud.position.set(x, 13.68, 0);
-      group.add(shroud);
-
-      // No real point lights: every one made every lit pixel in the hall
-      // pay for it. The key light carries the deck instead.
-      this.lamps.push({ housing, phase: Math.random() * Math.PI * 2 });
-    }
-
     return group;
   }
 
@@ -410,11 +491,19 @@ export class Stage {
     const RUN = 1.35; // depth of each step
     const RISE = 0.95;
     const BASE = -2.4;
-    const stepMats = [toon(0x2b2340), toon(0x342a4d)];
-    const trimMat = glow(0xffb45a, 0.85);
+    const stepMats = [toon(0x3a2e2a), toon(0x46372f)];
+    const trimMat = toon(PALETTE.brass);
     // Back-wall light bands in the four element colours, so the bowl reads as a venue.
     const bandColors = [0xff713a, 0x40a8ff, 0x8fd14f, 0xffd166];
     const seats: { x: number; y: number; z: number; face: number }[] = [];
+    const pillarMat = toon(PALETTE.brass);
+    const sunburst = new THREE.MeshBasicMaterial({ map: makeSunburstTexture(), toneMapped: false });
+    // A swallowtail banner: a tall strip with a notched hem and a gold rod.
+    const bannerShape = new THREE.Shape();
+    bannerShape.moveTo(-0.9, 1.6); bannerShape.lineTo(0.9, 1.6); bannerShape.lineTo(0.9, -1.4);
+    bannerShape.lineTo(0, -0.8); bannerShape.lineTo(-0.9, -1.4); bannerShape.closePath();
+    const bannerGeo = new THREE.ShapeGeometry(bannerShape);
+    const bannerMats = [toon(PALETTE.ropeWarm, { side: THREE.DoubleSide }), toon(PALETTE.ropeCool, { side: THREE.DoubleSide })];
 
     // [inner distance, half-span, axis]: 'x' stands flank the long sides.
     const sides: [number, number, 'x' | 'z'][] = [[W + 9.5, L + 11, 'x'], [L + 12.5, W + 8, 'z']];
@@ -448,12 +537,41 @@ export class Stage {
         }
         // Back wall with a band of light, closing the bowl off from the void.
         const backD = inner + ROWS * RUN + 0.5;
-        const wall = new THREE.Mesh(box(1, 10, span * 2), toon(0x1a1528));
-        place(wall, sign, backD, BASE + ROWS * RISE + 2);
+        const wallY = BASE + ROWS * RISE + 2;
+        const wall = new THREE.Mesh(box(1, 10, span * 2), toon(PALETTE.decoGreen));
+        place(wall, sign, backD, wallY);
         group.add(wall);
-        const band = new THREE.Mesh(box(0.1, 0.5, span * 2), glow(bandColors[bandIndex++], 0.9));
-        place(band, sign, backD - 0.55, BASE + ROWS * RISE + 4.5);
+        const band = new THREE.Mesh(box(0.1, 0.35, span * 2), glow(bandColors[bandIndex++], 0.85));
+        place(band, sign, backD - 0.55, BASE + ROWS * RISE + 6.4);
         group.add(band);
+        // Deco bays along the wall: gold pillars between sunburst panels, and a
+        // hanging banner in alternating team tones under every other panel.
+        const bays = Math.max(3, Math.round((span * 2) / 9));
+        const bay = (span * 2) / bays;
+        for (let b = 0; b <= bays; b++) {
+          const a = -span + b * bay;
+          const pillar = new THREE.Mesh(box(0.5, 9, 0.7), pillarMat);
+          pillar.position.set(0, wallY - 0.5, 0);
+          if (axis === "x") pillar.position.set(sign * (backD - 0.6), wallY - 0.5, a); else pillar.position.set(a, wallY - 0.5, sign * (backD - 0.6));
+          group.add(pillar);
+          const capital = new THREE.Mesh(box(0.7, 0.35, 1.0), pillarMat);
+          if (axis === "x") capital.position.set(sign * (backD - 0.65), wallY + 4.1, a); else capital.position.set(a, wallY + 4.1, sign * (backD - 0.65));
+          group.add(capital);
+          if (b === bays) break;
+          const mid = a + bay / 2;
+          const panel = new THREE.Mesh(new THREE.PlaneGeometry(bay * 0.8, bay * 0.4), sunburst);
+          const py = BASE + ROWS * RISE + 4.4;
+          if (axis === "x") { panel.position.set(sign * (backD - 0.52), py, mid); panel.rotation.y = -sign * Math.PI / 2; }
+          else { panel.position.set(mid, py, sign * (backD - 0.52)); panel.rotation.y = sign > 0 ? Math.PI : 0; }
+          group.add(panel);
+          if (b % 2 === 0) {
+            const banner = new THREE.Mesh(bannerGeo, bannerMats[(b / 2 + (sign > 0 ? 1 : 0)) % 2]);
+            const by = BASE + ROWS * RISE + 0.6;
+            if (axis === "x") { banner.position.set(sign * (backD - 0.56), by, mid); banner.rotation.y = -sign * Math.PI / 2; }
+            else { banner.position.set(mid, by, sign * (backD - 0.56)); banner.rotation.y = sign > 0 ? Math.PI : 0; }
+            group.add(banner);
+          }
+        }
       }
     }
 
@@ -489,7 +607,7 @@ export class Stage {
     head.translate(0, 1.17, 0);
     pieces.push(piece(head, (y) => (y > 1.2 ? HAIR : SKIN)));
     const fan = mergeGeometries(pieces)!;
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const mat = cel({ color: 0xffffff });
     const uniforms = this.crowdUniforms;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = uniforms.uTime;
@@ -536,13 +654,14 @@ export class Stage {
     const pos = new THREE.Vector3();
     const scale = new THREE.Vector3();
     const color = new THREE.Color();
-    const shirts = [0xe0563f, 0x3f8fe0, 0x7ab648, 0xf0c04a, 0xe8e2d6, 0x9b5de5, 0xff8a3d, 0x2ec4b6];
+    // 1920s crowd: muted wool and linen tones, a few team-coloured scarves.
+    const shirts = [0x8a3b32, 0x2f5f6a, 0x6b6a3a, 0xb08a4a, 0xd8ccb0, 0x4a3a52, 0x7a5236, 0x3a4a5e, 0x9a9488];
     seats.forEach((seat, i) => {
       q.setFromAxisAngle(up, seat.face);
       const k = 0.82 + Math.random() * 0.2;
       m.compose(pos.set(seat.x, seat.y, seat.z), q, scale.set(k, k, k));
       crowd.setMatrixAt(i, m);
-      color.setHex(shirts[Math.floor(Math.random() * shirts.length)]).multiplyScalar(0.55 + Math.random() * 0.35);
+      color.setHex(shirts[Math.floor(Math.random() * shirts.length)]).multiplyScalar(0.8 + Math.random() * 0.3);
       crowd.setColorAt(i, color);
     });
     crowd.frustumCulled = false;
@@ -566,11 +685,11 @@ export class Stage {
     const points = new THREE.Points(
       geo,
       new THREE.PointsMaterial({
-        size: 0.17,
+        size: 0.12,
         map: getSparkTexture(),
-        color: 0xffd9a0,
+        color: 0xffe6b8,
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.28,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -662,11 +781,11 @@ export class Stage {
   private addLights(): void {
     // Very little ambient: the rig is the story, and a dark hall is what makes
     // the lit deck read.
-    this.scene.add(new THREE.HemisphereLight(0x6a78a0, 0x2a1a0c, 0.9));
+    this.scene.add(new THREE.HemisphereLight(0x8a94b8, 0x3a2a1c, 1.0));
 
     // The key comes from the rig overhead, so shadows fall straight down onto
     // the court the way a lit ring's do.
-    const key = new THREE.DirectionalLight(PALETTE.lamp, 3.4);
+    const key = new THREE.DirectionalLight(0xffe2bc, 3.0);
     key.position.set(3, 30, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -680,7 +799,7 @@ export class Stage {
     this.scene.add(key);
 
     // Cool rim from behind, so fighters keep a readable silhouette.
-    const rim = new THREE.DirectionalLight(0x6f9dff, 0.9);
+    const rim = new THREE.DirectionalLight(0x7fb0ff, 1.4);
     rim.position.set(-16, 10, -22);
     this.scene.add(rim);
 

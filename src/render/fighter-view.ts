@@ -2,7 +2,8 @@ import { customMove, sample, legModeOf, type Move } from '@/studio/model';
 import { EffectClip } from '@/studio/effects';
 import type { Appearance } from '@/data/appearance';
 import * as THREE from 'three';
-import { attackPoseAt, martialAccent } from './animation';
+import { martialAccent, sampleMove, trackFromPair, type MoveTrack } from './animation';
+import { moveTrackFor } from './move-anim';
 import { DodgeAura, dodgeMotion } from './dodge';
 import { FIGHTER, IMPACT } from '@/data/arena';
 import { activeAbilityOf, chainStepOf, getKit } from '@/data/elements';
@@ -17,7 +18,6 @@ import {
   CHANNEL,
   CROUCH,
   DEFAULT_POSE,
-  FIRE_CHAIN_POSES,
   GUARD,
   JOINTS,
   LUNGE,
@@ -27,7 +27,6 @@ import {
   SURF_STANCE,
   lerpPose,
   rigRotation,
-  mirrorPose,
   type Euler3,
   type Pose,
 } from './poses';
@@ -95,6 +94,10 @@ export class FighterView {
   private readonly hipsRest = new THREE.Vector3();
   private flinchForward = 0;
   private flinchSide = 0;
+  /** Body hop from the move track (jump kicks, ultimate lifts), in world units. */
+  private rise = 0;
+  /** The current move's track takes the legs (kicks, stomps): walking never overrides them. */
+  private trackLegs = false;
 
   constructor(fighter: Fighter, appearance?: Appearance, accent?: number) {
     const kit = getKit(fighter.element);
@@ -193,6 +196,9 @@ export class FighterView {
     if (this.flair) { this.flair.group.parent?.remove(this.flair.group); this.skin.anchors.neck.add(this.flair.group); }
   }
 
+  /** Victory beat on the skinned body (no-op on the procedural rig). Empty string ends it. */
+  celebrate(clip: '' | 'Dance_Loop' | 'Yes' | 'Idle_FoldArms_Loop'): void { this.skin?.celebrate(clip); }
+
   /** Where flair and the first-person camera ride: the skinned head, or the procedural neck. */
   private get head(): THREE.Object3D { return this.skin ? this.skin.anchors.neck : this.rig.neck; }
 
@@ -277,6 +283,8 @@ export class FighterView {
       this.castEntry = this.renderedPose;
       this.lastCastStart = fighter.castStartedAt;
     }
+    this.rise = 0;
+    this.trackLegs = false;
     let pose = this.poseFor(world, fighter, planarSpeed, elapsed);
     const base = activeAbilityOf(fighter, fighter.activeAbility);
     const def = base ? chainStepOf(base, fighter.chainStep) : null;
@@ -287,7 +295,7 @@ export class FighterView {
     let locomotion: Pose | undefined;
     const walkingAttack = ['cast', 'active', 'recovery'].includes(fighter.state)
       || (!!authored && fighter.state === 'channel');
-    if (fighter.grounded && planarSpeed > 0.5 && walkingAttack &&
+    if (fighter.grounded && planarSpeed > 0.5 && walkingAttack && !this.trackLegs &&
       (authored ? legModeOf(authored)==='walking' : def?.combat.weight === 'light')) {
       locomotion = this.locomotionPose(fighter, planarSpeed, elapsed);
       pose = { ...pose };
@@ -299,6 +307,8 @@ export class FighterView {
     this.applyPose(pose, committed ? 1 : 1 - Math.exp(-18 * dt));
 
     this.updateBody(fighter, planarSpeed, dt, elapsed);
+    // After foot planting, so the hop lifts both feet off the deck.
+    if (this.rise > 0) this.rig.body.position.y += this.rise;
     this.alignReleaseHand(fighter);
     this.updateEffects(world, fighter, planarSpeed, elapsed);
     this.updateHitReaction(world, fighter);
@@ -402,7 +412,7 @@ export class FighterView {
     for(const material of this.heatMaterials()){material.emissive.setHex(0xff3b08);material.emissiveIntensity=amount;}
   }
 
-  private heatMaterials(): THREE.MeshStandardMaterial[] {
+  private heatMaterials(): (THREE.MeshStandardMaterial | THREE.MeshToonMaterial)[] {
     return [...Object.values(this.rig.appearanceMaterials), ...(this.skin?.materials ?? [])];
   }
 
@@ -509,7 +519,7 @@ export class FighterView {
         // both palms, a shield hides behind a raised guard, a self-heal sits
         // in a meditative stance. They are all the same sim state and used to
         // be the same picture.
-        return this.abilityPose(f)?.strike ?? CHANNEL;
+        return this.abilityTrack(f)?.strike ?? CHANNEL;
 
       case 'dash': {
         if (f.airDashing) return lerpPose(AIR_RISE, LUNGE, 0.65);
@@ -520,14 +530,19 @@ export class FighterView {
         const def = activeAbilityOf(f, f.activeAbility);
         if (def?.surf) return SURF_STANCE;
         if (f.activeAbility === 'boulder_roll') return ROLL_TUCK;
-        return this.abilityPose(f)?.strike ?? LUNGE;
+        return this.abilityTrack(f)?.strike ?? LUNGE;
       }
 
       case 'cast':
         return this.castPose(world, f);
 
-      case 'active':
-        return this.abilityPose(f)?.strike ?? LUNGE;
+      case 'active': {
+        const track = this.abilityTrack(f);
+        if (!track) return LUNGE;
+        const s = sampleMove(track, 'active', this.renderTick, 0, 1);
+        this.rise = s.rise;
+        return s.pose;
+      }
 
       case 'recovery':
         return this.recoveryPose(world, f);
@@ -585,42 +600,47 @@ export class FighterView {
   }
 
   /**
-   * The pose pair for whatever this fighter is currently casting.
-   *
-   * Ember's primary is a three-press CHAIN sharing one ability id, so the step
-   * has to be read off the fighter — jab, mirrored jab, then the two-handed
-   * palm blast. That alternation is the whole reason the chain is readable.
+   * The move track for whatever this fighter is currently casting (see
+   * move-anim.ts). Chains resolve per press: Ember's Fire Fan jabs, crosses,
+   * then thrusts; Tide's whip alternates arms before the wave.
    */
-  private abilityPose(f: Fighter) {
+  private abilityTrack(f: Fighter): MoveTrack | null {
     if (!f.activeAbility) return null;
-    if (f.activeAbility === 'fire_bolt') {
-      return FIRE_CHAIN_POSES[f.chainStep === 0 ? 1 : f.chainStep === 1 ? 0 : 2];
-    }
-    if (f.activeAbility === 'water_whip') {
-      const lash = POSE_BY_ABILITY.water_whip;
-      if (f.chainStep === 1) return { cast: mirrorPose(lash.cast), strike: mirrorPose(lash.strike) };
-      if (f.chainStep === 2) return POSE_BY_ABILITY.tidal_coil;
-      return lash;
-    }
-    const pair = POSE_BY_ABILITY[f.activeAbility] ?? DEFAULT_POSE;
-    const def = activeAbilityOf(f, f.activeAbility);
-    // The simulation's positive hand is local +X, which is the rig's L joint.
-    if (def?.kind === 'projectile' && f.activeAbility !== 'air_blast') {
-      return {cast: mirrorPose(pair.cast), strike: mirrorPose(pair.strike)};
-    }
-    return pair;
+    const base = activeAbilityOf(f, f.activeAbility);
+    const step = base ? chainStepOf(base, f.chainStep) : null;
+    const track = base && step ? moveTrackFor({ id: f.activeAbility, kind: base.kind }, step, f.chainStep) : null;
+    const resolved = track ?? trackFromPair(POSE_BY_ABILITY[f.activeAbility] ?? DEFAULT_POSE);
+    this.trackLegs = !!resolved.legs;
+    return resolved;
+  }
+
+  /** During hitstop the attacker freezes ON the contact pose, not somewhere in the follow-through. */
+  private heldStrike(world: WorldState, f: Fighter, track: MoveTrack): Pose | null {
+    if (world.hitstop <= 0) return null;
+    if (f.state !== 'recovery') return null;
+    const t = (this.renderTick - f.recoveryStartedAt) / Math.max(1, f.stateUntil - f.recoveryStartedAt);
+    if (t > 0.5) return null;
+    const s = sampleMove(track, 'active', 0, 0, 1);
+    this.rise = s.rise;
+    return s.pose;
   }
 
   private castPose(_world: WorldState, f: Fighter): Pose {
+    const track = this.abilityTrack(f)!;
     const t = (this.renderTick - f.castStartedAt) / Math.max(1, f.stateUntil - f.castStartedAt);
-    return martialAccent(attackPoseAt(this.abilityPose(f) ?? DEFAULT_POSE, 'cast', this.renderTick,
-      f.castStartedAt, f.stateUntil, this.castEntry), f.element, t, f.chainStep % 2 ? -1 : 1);
+    const s = sampleMove(track, 'cast', this.renderTick, f.castStartedAt, f.stateUntil, this.castEntry);
+    this.rise = s.rise;
+    return martialAccent(s.pose, f.element, t, f.chainStep % 2 ? -1 : 1);
   }
 
-  private recoveryPose(_world: WorldState, f: Fighter): Pose {
+  private recoveryPose(world: WorldState, f: Fighter): Pose {
     if (!f.activeAbility) return lerpPose(CROUCH, GUARD, Math.min(1, (this.renderTick - f.recoveryStartedAt) / Math.max(1, f.stateUntil - f.recoveryStartedAt)));
-    return attackPoseAt(this.abilityPose(f) ?? DEFAULT_POSE, 'recovery', this.renderTick,
-      f.recoveryStartedAt, f.stateUntil);
+    const track = this.abilityTrack(f)!;
+    const held = this.heldStrike(world, f, track);
+    if (held) return held;
+    const s = sampleMove(track, 'recovery', this.renderTick, f.recoveryStartedAt, f.stateUntil);
+    this.rise = s.rise;
+    return s.pose;
   }
 
   private dodgeProgress(f: Fighter): number {
@@ -703,7 +723,9 @@ export class FighterView {
     const start = f.state === 'cast' ? f.castStartedAt : f.recoveryStartedAt;
     const t = THREE.MathUtils.clamp((this.renderTick-start)/Math.max(1,f.stateUntil-start),0,1);
     const smooth = (v: number) => {const x=THREE.MathUtils.clamp(v,0,1);return x*x*(3-2*x)};
-    const weight = f.state === 'cast' ? smooth((t-0.58)/0.42) : 1-smooth((t-0.12)/0.88);
+    // The move track owns the strike silhouette; the release arm only leans toward
+    // the spawn line (less on kicks, which carry the release with the leg).
+    const weight = (f.state === 'cast' ? smooth((t-0.58)/0.42) : 1-smooth((t-0.12)/0.88)) * (this.trackLegs ? 0.1 : 0.22);
     if (weight <= 0) return;
     const side = (def.hand ?? 1) >= 0 ? 1 : -1;
     const shoulder = side > 0 ? this.rig.shoulderL : this.rig.shoulderR;
@@ -713,7 +735,9 @@ export class FighterView {
     const target = this.group.localToWorld(new THREE.Vector3(side*0.34, f.y+def.projectile.height, -0.38));
     const origin = shoulder.getWorldPosition(new THREE.Vector3());
     const direction = target.clone().sub(origin);
-    const distance = Math.min(direction.length(),0.31+0.325-0.002); direction.normalize();
+    // Full reach along the shoulder→spawn line: the strike lands with the arm driven
+    // through the release point instead of folded back onto it.
+    const distance = 0.31+0.325-0.002; direction.normalize();
     const bend = new THREE.Vector3(side,0.1,0.3).transformDirection(this.group.matrixWorld);
     bend.addScaledVector(direction,-bend.dot(direction)).normalize();
     const along = (0.31*0.31-0.325*0.325+distance*distance)/(2*distance);
@@ -774,7 +798,7 @@ export class FighterView {
     const st = f.state;
     let upper = 0, lower = 0;
     const committed = (st === 'cast' || st === 'active' || st === 'channel' || st === 'recovery') && !!f.activeAbility;
-    if (committed || (authored && st !== 'idle')) { upper = 1; lower = walkingLegs ? 0 : 1; }
+    if (committed || (authored && st !== 'idle')) { upper = 1; lower = walkingLegs && !this.trackLegs ? 0 : 1; }
     else if (st === 'dash') { upper = 1; lower = 1; }
     else if (st === 'idle' && f.blocking) { upper = 1; lower = 0; }
     const cos = Math.cos(f.yaw), sin = Math.sin(f.yaw);
@@ -792,7 +816,7 @@ export class FighterView {
       upper,
       lower,
       snap: st === 'dash' && !f.activeAbility,
-      ground: planted ? (f.y - body.position.y) / Math.max(0.2, body.scale.y) : null,
+      ground: planted ? (f.y + this.rise - body.position.y) / Math.max(0.2, body.scale.y) : null,
       flinchForward: upper < 0.5 ? this.flinchForward : 0,
       flinchSide: upper < 0.5 ? this.flinchSide : 0,
     });

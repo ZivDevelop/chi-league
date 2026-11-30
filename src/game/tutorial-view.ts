@@ -254,6 +254,7 @@ export class TutorialView implements FrameOwner {
         w.fighters[DUMMY].hp = FIGHTER.maxHp;
         step(w, [this.sample(), emptyCommand()]);
         engine.vfx.consume(w, w.events, (id) => this.views[id].emissionPoint(w, w.fighters[id]));
+        engine.impact.consume(w, w.events, engine.toScreen);
         this.present(w.events);
         this.repair();
         this.accumulator -= TICK_DT;

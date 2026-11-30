@@ -460,3 +460,42 @@ body { background: var(--bg); }
 /* Large text: let card action rows wrap instead of spilling out of the card. */
 .bcard .row { flex-wrap: wrap; }
 .mv-act .btn { padding-inline: 8px; white-space: normal; }
+
+/* ================================================================== */
+/* Chi League — "Playground" layer                                     */
+/* Simple and fun: one rounded, chunky face for headings, a friendly   */
+/* body face, soft rounded cards, bright element colours. Match        */
+/* callouts are small pills near the top so they never cover play.    */
+/* ================================================================== */
+:root {
+  --display: "Fredoka", "Lilita One", system-ui, sans-serif;
+  --head: "Fredoka", "Lilita One", system-ui, sans-serif;
+  --body: "Nunito", "Rubik", system-ui, sans-serif;
+  --r: 16px;
+  --r-sm: 10px;
+}
+body { font-family: var(--body); }
+h1, h2, h3, h4, .screen-head h2 { font-family: var(--display); font-weight: 600; letter-spacing: 0.3px; text-transform: none; }
+.btn { font-family: var(--display); font-weight: 600; letter-spacing: 0.3px; text-transform: none; border-radius: 999px; }
+.btn.ghost { font-family: var(--body); font-weight: 800; }
+.panel, .card, .modal, .bcard, .club-card { border-radius: var(--r); }
+.toast { border-radius: 14px; font-family: var(--body); }
+
+/* ---- Match callouts ("X IS OUT!", streaks, last stand): a small pill up top ---- */
+#hud .banner {
+  top: 76px; left: 0; right: 0; margin: 0 auto; width: fit-content; max-width: min(80vw, 640px);
+  padding: 6px 18px 7px; border-radius: 999px;
+  background: rgba(14, 12, 22, 0.78); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  font-family: var(--display); font-weight: 600; font-size: clamp(18px, 2.2vw, 26px); line-height: 1.1;
+  letter-spacing: 0.5px; text-transform: none; text-shadow: none; color: #fff;
+}
+#hud .banner small { display: block; margin-top: 2px; font-family: var(--body); font-weight: 700; font-size: 0.55em; letter-spacing: 0.5px; color: rgba(255, 255, 255, 0.75); }
+#hud .banner.good { color: #ffd65c; }
+#hud .banner.bad { color: #ff9aa5; }
+#hud .banner.show { animation: pill-pop 1.6s cubic-bezier(0.2, 0.9, 0.3, 1.3) forwards; }
+@keyframes pill-pop {
+  0% { opacity: 0; transform: translateY(-10px) scale(0.85); }
+  12% { opacity: 1; transform: none; }
+  82% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-6px); }
+}

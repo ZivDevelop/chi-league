@@ -8,7 +8,9 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
+import { ImpactPass } from '@/render/impact-pass';
 import { CopyShader } from 'three/addons/shaders/CopyShader.js';
 import { PlayerInput } from '@/input/keyboard';
 import { Sfx } from '@/render/audio';
@@ -25,10 +27,10 @@ export interface FrameOwner {
 }
 
 const QUALITY = [
-  { ratio: () => Math.min(window.devicePixelRatio, 1.5), bloom: true, shadows: true, particles: 1, haze: true },
-  { ratio: () => 1, bloom: true, shadows: true, particles: 1, haze: true },
-  { ratio: () => 0.85, bloom: false, shadows: true, particles: 0.7, haze: false },
-  { ratio: () => 0.7, bloom: false, shadows: false, particles: 0.5, haze: false },
+  { ratio: () => Math.min(window.devicePixelRatio, 1.5), bloom: true, shadows: true, particles: 1, haze: true, ink: true, grade: true, impact: true },
+  { ratio: () => 1, bloom: true, shadows: true, particles: 1, haze: true, ink: true, grade: true, impact: true },
+  { ratio: () => 0.85, bloom: false, shadows: true, particles: 0.7, haze: false, ink: false, grade: true, impact: true },
+  { ratio: () => 0.7, bloom: false, shadows: false, particles: 0.5, haze: false, ink: false, grade: false, impact: false },
 ];
 
 /**
@@ -39,12 +41,65 @@ const QUALITY = [
  * a target while drawing into it is a feedback loop on some GPUs, so the scene
  * is copied into the other buffer first and the particles land on the copy.
  */
+/**
+ * The copy that starts the particle pass doubles as the ink pass: it reads the
+ * scene's depth anyway, so it draws animated-series ink lines on the way
+ * through. Silhouettes are jumps in depth; creases are kinks in inverse depth,
+ * which stays affine across any flat face, so floors never streak. Lines thin
+ * out with distance so the far stands read as shapes, not scribbles.
+ */
+const INK_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    tDepth: { value: null as THREE.Texture | null },
+    uRes: { value: new THREE.Vector2(1, 1) },
+    uNear: { value: 0.1 },
+    uFar: { value: 220 },
+    uInk: { value: new THREE.Color(0x1b1320) },
+    uWidth: { value: 1 },
+    uOn: { value: 1 },
+  },
+  vertexShader: CopyShader.vertexShader,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tDepth;
+    uniform vec2 uRes;
+    uniform float uNear, uFar, uWidth, uOn;
+    uniform vec3 uInk;
+    varying vec2 vUv;
+    float lin(vec2 uv) {
+      float d = texture2D(tDepth, uv).x;
+      return (uNear * uFar) / (uFar - d * (uFar - uNear));
+    }
+    void main() {
+      vec4 col = texture2D(tDiffuse, vUv);
+      if (uOn < 0.5) { gl_FragColor = col; return; }
+      float c = lin(vUv);
+      vec2 px = uWidth / uRes;
+      float l = lin(vUv - vec2(px.x, 0.0)), r = lin(vUv + vec2(px.x, 0.0));
+      float d = lin(vUv - vec2(0.0, px.y)), u = lin(vUv + vec2(0.0, px.y));
+      // Silhouette: a neighbour sits well in front of or behind this pixel.
+      float jump = max(max(abs(l - c), abs(r - c)), max(abs(d - c), abs(u - c))) / c;
+      float sil = smoothstep(0.035, 0.07, jump);
+      // Crease: inverse depth bends (a fold between two faces).
+      float ic = 1.0 / c;
+      float bend = max(abs(1.0 / l + 1.0 / r - 2.0 * ic), abs(1.0 / d + 1.0 / u - 2.0 * ic)) / ic;
+      float crease = smoothstep(0.012, 0.03, bend) * 0.7;
+      float far = 1.0 - smoothstep(30.0, 110.0, c);
+      float ink = max(sil, crease) * mix(0.35, 0.9, far);
+      if (c > uFar * 0.6) ink = 0.0; // the sky dome
+      gl_FragColor = vec4(mix(col.rgb, uInk, ink), col.a);
+    }
+  `,
+};
+
 class ParticlePass extends Pass {
   haze = true;
+  ink = true;
   private readonly copyMaterial = new THREE.ShaderMaterial({
-    uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
-    vertexShader: CopyShader.vertexShader,
-    fragmentShader: CopyShader.fragmentShader,
+    uniforms: THREE.UniformsUtils.clone(INK_SHADER.uniforms),
+    vertexShader: INK_SHADER.vertexShader,
+    fragmentShader: INK_SHADER.fragmentShader,
     depthTest: false,
     depthWrite: false,
   });
@@ -60,13 +115,20 @@ class ParticlePass extends Pass {
   }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
-    this.copyMaterial.uniforms.tDiffuse.value = readBuffer.texture;
+    const depth = readBuffer.depthTexture;
+    const cu = this.copyMaterial.uniforms;
+    cu.tDiffuse.value = readBuffer.texture;
+    cu.tDepth.value = depth;
+    cu.uOn.value = this.ink && depth ? 1 : 0;
+    cu.uRes.value.set(writeBuffer.width, writeBuffer.height);
+    cu.uWidth.value = Math.max(1, writeBuffer.height / 900);
+    cu.uNear.value = this.camera.near;
+    cu.uFar.value = this.camera.far;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.copy.render(renderer);
 
     const material = particleMaterial();
     const u = material.uniforms;
-    const depth = readBuffer.depthTexture;
     if (depth) u.uDepth.value = depth;
     u.uScene.value = readBuffer.texture;
     u.uSoft.value = depth ? 1 : 0;
@@ -97,16 +159,55 @@ class ParticlePass extends Pass {
   }
 }
 
+
+/**
+ * Final grade, in display space after tone mapping: a gentle animated-series
+ * palette. Shadows lean teal, lights lean warm, saturation is eased off the
+ * PBR punch, and a faint paper grain and vignette hold the frame together.
+ */
+const GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uTime: { value: 0 },
+    uGrain: { value: 1 },
+  },
+  vertexShader: CopyShader.vertexShader,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime, uGrain;
+    varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main() {
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float y = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(vec3(y), c, 0.9);
+      c += mix(vec3(-0.012, 0.01, 0.03), vec3(0.03, 0.012, -0.022), smoothstep(0.15, 0.75, y));
+      vec2 q = vUv - 0.5;
+      c *= 1.0 - 0.32 * smoothstep(0.35, 0.85, length(q * vec2(1.25, 1.0)));
+      c += (hash(floor(gl_FragCoord.xy * 0.5) + fract(uTime) * 61.0) - 0.5) * 0.028 * uGrain;
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }
+  `,
+};
 export class Engine {
   readonly canvas: HTMLCanvasElement;
   readonly renderer: THREE.WebGLRenderer;
   readonly stage: Stage;
   readonly camera: ArenaCamera;
   readonly vfx = new Vfx();
+  /** Anime screen punctuation: impact frames, speed lines, chroma punch. */
+  readonly impact = new ImpactPass();
+  private readonly toScreenV = new THREE.Vector3();
+  /** World point to 0..1 screen UV, for the impact pass to aim its effects. */
+  readonly toScreen = (x: number, y: number, z: number): { x: number; y: number } => {
+    const v = this.toScreenV.set(x, y, z).project(this.camera.camera);
+    return { x: v.x * 0.5 + 0.5, y: v.y * 0.5 + 0.5 };
+  };
   readonly input: PlayerInput;
   private readonly composer: EffectComposer;
   private readonly bloom: UnrealBloomPass;
   private readonly particlePass: ParticlePass;
+  private readonly grade: ShaderPass;
   /** 0 = best. Steps down on its own when frames run slow, never back up. */
   private quality = 0;
   private frameEma = 1 / 60;
@@ -160,9 +261,16 @@ export class Engine {
     this.particlePass = new ParticlePass(this.stage.scene, this.camera.camera);
     this.composer.addPass(this.particlePass);
     // Bloom runs at half resolution: it is a blur, nobody can see the difference.
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.48, 0.65, 0.85);
+    // Kept low and high-threshold: only bending energy should glow, the way a
+    // painted show lights its effects and nothing else.
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.32, 0.55, 0.9);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    this.grade = new ShaderPass(GRADE_SHADER);
+    this.composer.addPass(this.grade);
+    this.composer.addPass(this.impact);
+    // Dev only: lets a test fire screen effects and read the frame rate.
+    if (import.meta.env.DEV) (window as unknown as { chiEngine: unknown }).chiEngine = this;
     this.stage.shakeRoot.add(this.vfx.group);
     for (let i = 0; i < 4; i++) {
       const light = new THREE.PointLight(0xffffff, 0, 10, 2);
@@ -255,6 +363,9 @@ export class Engine {
     this.renderer.shadowMap.enabled = q.shadows;
     particleSettings.density = q.particles;
     this.particlePass.haze = q.haze;
+    this.particlePass.ink = q.ink;
+    this.grade.enabled = q.grade;
+    this.impact.enabled = q.impact;
     this.stage.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; });
   }
 
@@ -281,6 +392,7 @@ export class Engine {
     }
     this.stage.update(dt, this.elapsed);
     energyClock.value = this.elapsed;
+    this.grade.uniforms.uTime.value = this.elapsed;
     this.syncLights();
     flushSkins();
     this.composer.render();

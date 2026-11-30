@@ -8,8 +8,8 @@ const STEP_MIN_SPEED = 0.6;
 const STEP_MAX_VOICES = 6;
 
 /** Concurrent voices per kind. Over the cap, a new voice steals the least important old one. */
-const SYNTH_CAP = 40;
-const SAMPLE_CAP = 24;
+const SYNTH_CAP = 14;
+const SAMPLE_CAP = 10;
 
 /** Distance attenuation: full level inside REF metres, then an inverse rolloff. */
 const DIST_REF = 6;
@@ -114,7 +114,7 @@ export class Sfx {
     // A limiter on the master bus: layered voices clip easily, and clipping is
     // the single fastest way to make audio sound amateur.
     const limiter = this.ctx.createDynamicsCompressor();
-    limiter.threshold.value = -8;
+    limiter.threshold.value = -14;
     limiter.knee.value = 6;
     limiter.ratio.value = 12;
     limiter.attack.value = 0.003;
@@ -132,11 +132,11 @@ export class Sfx {
     const convolver = this.ctx.createConvolver();
     convolver.buffer = this.makeImpulse(0.8, 3.2);
     const wet = this.ctx.createGain();
-    wet.gain.value = 0.22;
+    wet.gain.value = 0.13;
     convolver.connect(wet).connect(this.master);
 
     this.send = this.ctx.createGain();
-    this.send.gain.value = 0.32;
+    this.send.gain.value = 0.2;
     this.send.connect(convolver);
 
     this.noise = this.makeNoise();
@@ -218,6 +218,16 @@ export class Sfx {
   }
 
   /** Voices currently sounding, by kind — for the debug overlay and tests. */
+  private readonly gates = new Map<string, number>();
+  /** True (skip) when the same kind of sound fired less than `ms` ago: a burst of hits reads as one beat, not a pile-up. */
+  private gate(key: string, ms: number): boolean {
+    const now = performance.now();
+    const last = this.gates.get(key) ?? -1e9;
+    if (now - last < ms) return true;
+    this.gates.set(key, now);
+    return false;
+  }
+
   voiceCount(): { synth: number; sample: number } {
     let synth = 0;
     let sample = 0;
@@ -465,6 +475,7 @@ export class Sfx {
 
   /** Crowd reaction: a gasp at a big moment, a swell as tension builds, a roar on a payoff. */
   crowd(kind: 'gasp' | 'swell' | 'roar', strength = 1): void {
+    if (this.gate("crowd", 700)) return;
     const g = Math.max(0.2, Math.min(strength, 1.5));
     const saved = this.emitter;
     // The crowd surrounds the arena; it never comes from one point.
@@ -575,6 +586,7 @@ export class Sfx {
 
   /** Material voices: combustion, liquid, stone, and wind. */
   elemental(element: ElementId, strength = 1): void {
+    if (this.gate("elemental", 90)) return;
     const g = Math.max(0.15, Math.min(strength, 1.5));
     if (this.play(this.materialBank(element), { gain: 0.4 * g, pitch: g > 1 ? 0.9 : 1.05, length: 1.2 })) {
       if (element === 'earth') this.sub(0.12 * g, 95, 30, 0.35);
@@ -768,6 +780,7 @@ export class Sfx {
    * a sub thump for weight, a pained grunt on the big ones.
    */
   hit(damage: number, element: ElementId = 'fire', voice: number = VOICE_OF[element]): void {
+    if (this.gate("hit", 70)) return;
     const weight = Math.min(damage / 30, 1.4);
     this.withPri(Pri.Contact, () => {
       const heavy = damage > 16;
@@ -790,6 +803,7 @@ export class Sfx {
    * splashes, earth crunches into gravel, air slaps and whistles away.
    */
   impact(element: ElementId, strength = 1): void {
+    if (this.gate("impact", 110)) return;
     const g = Math.max(0.3, Math.min(strength, 1.5));
     this.withPri(Pri.Contact, () => {
       if (element === 'fire') {
@@ -818,6 +832,7 @@ export class Sfx {
   }
 
   block(): void {
+    if (this.gate("block", 90)) return;
     this.withPri(Pri.Contact, () => {
       if (this.play('block', { gain: 0.55, pitch: 0.95 })) { this.sub(0.07, 160, 60, 0.12); return; }
       this.hiss({ duration: 0.11, gain: 0.2, type: 'bandpass', from: 5400, to: 2600, q: 6 });
@@ -831,6 +846,7 @@ export class Sfx {
    * reads as a skilled read and not just cover being held.
    */
   parry(): void {
+    if (this.gate("parry", 120)) return;
     this.withPri(Pri.Contact, () => {
       if (this.play('parry', { gain: 0.6, spread: 0.08 })) {
         // A quiet bright ring over the recording: the "cling" that says skill.
@@ -846,6 +862,7 @@ export class Sfx {
 
   /** A short confirm tick on the player's OWN landed hits. Weight brightens it. */
   connect(weight: number): void {
+    if (this.gate("connect", 100)) return;
     this.withPri(Pri.Detail, () => {
       this.hiss({ duration: 0.035, gain: 0.14 + weight * 0.12, type: 'highpass', from: 5200, to: 3600, send: 0.15 });
       this.tone({ duration: 0.06, gain: 0.08 + weight * 0.08, from: 900 + weight * 500, to: 320, type: 'triangle', send: 0.2 });
@@ -875,6 +892,7 @@ export class Sfx {
 
   /** Weight of the landing scales with the fall speed. */
   land(speed: number): void {
+    if (this.gate("land", 120)) return;
     const weight = Math.min(speed / 9, 1);
     this.withPri(Pri.Detail, () => {
       const stepped = this.play('step_stone', { gain: 0.3 + weight * 0.25, pitch: 0.85 });
@@ -926,6 +944,7 @@ export class Sfx {
 
   /** Two shots annihilating: a sharp crack with a bright shimmer over it. */
   clash(): void {
+    if (this.gate("clash", 180)) return;
     this.withPri(Pri.Contact, () => {
       if (this.play('parry', { gain: 0.5, pitch: 0.85 })) { this.play('hit_heavy', { gain: 0.35, pitch: 1.2 }); this.sub(0.1, 120, 44, 0.3); return; }
       this.hiss({ duration: 0.04, gain: 0.32, type: 'highpass', from: 6000, to: 4200, send: 0.3 });
@@ -945,6 +964,7 @@ export class Sfx {
 
   /** Seismic Slam / Quake Column. The ultimate gets a much longer tail. */
   quake(ultimate: boolean): void {
+    if (this.gate("quake", 400)) return;
     const g = ultimate ? 1.5 : 1;
     this.withPri(ultimate ? Pri.Big : Pri.Contact, () => {
       const rec = this.play('rock_crack', { gain: 0.6, pitch: ultimate ? 0.7 : 0.85 });

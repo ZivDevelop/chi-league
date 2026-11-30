@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import type { Projectile, SimEvent } from '@/sim/types';
 import type { ElementId } from '@/data/elements';
 import type { ParticleSystem } from '../particles';
+import type { RibbonTrails } from './ribbon';
 
 /** The event variant carrying a given `type`. */
 type EventOf<T extends SimEvent['type']> = Extract<SimEvent, { type: T }>;
@@ -50,6 +51,48 @@ export interface EffectContext {
     life: number,
     color?: number,
   ): void;
+  /** Pooled ribbon trails (see ./ribbon). Absent on contexts that draw none. */
+  readonly ribbons?: RibbonTrails;
+  /**
+   * Floor height under a point, for effects placed OUTSIDE event handling
+   * (projectile trails and ends, dashes, channels). Event-time effects are
+   * lifted onto the floor by Vfx.consume and must not add it themselves.
+   */
+  groundAt?(x: number, z: number): number;
+}
+
+/** One frame of a dash, for `AbilityEffects.dash`. */
+export interface DashFrame extends Anchor {
+  fighter: number;
+  dt: number;
+  /** Seconds since the dash began. */
+  t: number;
+  /** True on the dash's first rendered frame. */
+  first: boolean;
+  /** Floor height under the dasher. */
+  ground: number;
+  /** The dasher's live position while the dash lasts, then undefined. */
+  track: () => { x: number; y: number; z: number; yaw: number } | undefined;
+}
+
+/** One frame of a held cone, for `AbilityEffects.channel`. */
+export interface ChannelFrame {
+  fighter: number;
+  element: ElementId;
+  /** Stream origin at the hands. */
+  ox: number;
+  oy: number;
+  oz: number;
+  /** Unit aim direction (pitched). */
+  dir: THREE.Vector3;
+  range: number;
+  /** Cone radius at full range. */
+  radius: number;
+  dt: number;
+  elapsed: number;
+  /** Seconds since the channel began. */
+  t: number;
+  ground: number;
 }
 
 /** Where a caster stands and faces, for effects built around the body. */
@@ -79,6 +122,15 @@ export interface AbilityEffects {
   dress?: (holder: THREE.Group, p: Projectile) => void;
   /** Per frame while one of its projectiles is alive. */
   trail?: (ctx: EffectContext, p: Projectile, dt: number) => void;
+  /** Per frame while its dash lasts. */
+  dash?: (ctx: EffectContext, d: DashFrame) => void;
+  /**
+   * Per frame while its cone is held. Return true to REPLACE the generic
+   * stream; anything else draws on top of it.
+   */
+  channel?: (ctx: EffectContext, c: ChannelFrame) => boolean | void;
+  /** True to skip the generic windup telegraph (the `cast` hook draws its own). */
+  ownWindup?: boolean;
   /** Where one of its projectiles vanished, for whatever reason. */
   end?: (ctx: EffectContext, x: number, y: number, z: number) => void;
 }

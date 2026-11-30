@@ -88,107 +88,44 @@ export const ui = {
 };
 
 /**
- * Lobby music: a small, cheerful loop synthesised live, so it costs no
- * download. Eight bars of C–Am–F–G with a plucked arpeggio, a soft pad, a
- * bouncy bass, a brushed hat and a little pentatonic tune on top. A
- * look-ahead scheduler queues each eighth note just before it is due.
+ * Lobby music: the arena track, played softer under the menus so the hub and
+ * the matches share one sound. Decoded once and looped from memory.
  */
-const BPM = 104;
-const EIGHTH = 60 / BPM / 2;
-const CHORDS = [
-  [48, 52, 55, 60], [45, 48, 52, 57], [41, 45, 48, 53], [43, 47, 50, 55],
-  [48, 52, 55, 60], [45, 48, 52, 57], [41, 45, 48, 53], [43, 47, 50, 55],
-];
-// One note per eighth (0 = rest), two bars per line; answers itself on the repeat.
-const TUNE = [
-  72, 0, 76, 0, 79, 0, 76, 74, 72, 0, 0, 0, 69, 0, 72, 0,
-  74, 0, 72, 0, 69, 0, 67, 0, 69, 0, 0, 0, 0, 0, 67, 69,
-  72, 0, 76, 0, 79, 0, 81, 79, 76, 0, 0, 0, 72, 0, 74, 0,
-  77, 0, 76, 74, 72, 0, 74, 0, 72, 0, 0, 0, 0, 0, 0, 0,
-];
-const hz = (midi: number): number => 440 * 2 ** ((midi - 69) / 12);
-
+let musicTrack: Promise<AudioBuffer | null> | null = null;
 let musicGain: GainNode | null = null;
-let musicLimiter: DynamicsCompressorNode | null = null;
+let musicSource: AudioBufferSourceNode | null = null;
 /** Music has its own output level: through the menu master it was too faint to hear. */
 let musicOut: GainNode | null = null;
-let musicTimer = 0;
-let musicStep = 0;
-let musicNext = 0;
 let musicWanted = false;
-
-const note = (a: AudioContext, out: GainNode, t: number, freq: number, dur: number, type: OscillatorType, gain: number, attack = 0.01): void => {
-  const o = a.createOscillator();
-  const g = a.createGain();
-  o.type = type;
-  o.frequency.value = freq;
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(gain, t + attack);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(out);
-  o.start(t);
-  o.stop(t + dur + 0.05);
-};
-
-const hat = (a: AudioContext, out: GainNode, t: number, gain: number): void => {
-  const len = Math.ceil(a.sampleRate * 0.05);
-  const buf = a.createBuffer(1, len, a.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3;
-  const src = a.createBufferSource();
-  src.buffer = buf;
-  const f = a.createBiquadFilter();
-  f.type = 'highpass';
-  f.frequency.value = 7000;
-  const g = a.createGain();
-  g.gain.value = gain;
-  src.connect(f).connect(g).connect(out);
-  src.start(t);
-};
-
-const scheduleMusic = (): void => {
-  const a = ctx;
-  if (!a || !musicGain) return;
-  while (musicNext < a.currentTime + 0.15) {
-    const t = musicNext;
-    const step = musicStep % (CHORDS.length * 8);
-    const bar = Math.floor(step / 8);
-    const beat = step % 8;
-    const chord = CHORDS[bar];
-    if (beat === 0) for (const m of chord.slice(0, 3)) note(a, musicGain, t, hz(m), EIGHTH * 8, 'sine', 0.07, 0.25);
-    if (beat === 0 || beat === 3 || beat === 4 || beat === 6) note(a, musicGain, t, hz(chord[0] + (beat === 6 ? 7 : 0)), EIGHTH * 1.6, 'triangle', 0.28);
-    note(a, musicGain, t, hz(chord[[0, 1, 2, 3, 2, 1, 2, 3][beat]] + 12), EIGHTH * 1.3, 'triangle', 0.13);
-    if (beat % 2 === 1) hat(a, musicGain, t, 0.14);
-    const tune = TUNE[step % TUNE.length];
-    if (tune && Math.floor(musicStep / TUNE.length) % 2 === 0) note(a, musicGain, t, hz(tune), EIGHTH * 1.8, 'square', 0.07, 0.015);
-    if (tune && Math.floor(musicStep / TUNE.length) % 2 === 1) note(a, musicGain, t, hz(tune + 12), EIGHTH * 1.4, 'sine', 0.16, 0.01);
-    musicStep++;
-    musicNext += EIGHTH;
-  }
-};
+const LOBBY_LEVEL = 0.55;
 
 export const lobbyMusic = {
   /** Starts (or keeps) the loop. Needs a prior user gesture to be audible. */
   play(): void {
     musicWanted = true;
     const a = audio();
-    if (!a || !master || musicTimer) return;
-    musicGain = a.createGain();
-    musicGain.gain.setValueAtTime(0.0001, a.currentTime);
-    musicGain.gain.exponentialRampToValueAtTime(2, a.currentTime + 1.2);
-    // A limiter keeps the louder mix from clipping when the parts stack up.
-    if (!musicLimiter) {
-      musicLimiter = a.createDynamicsCompressor();
-      musicLimiter.threshold.value = -10;
-      musicLimiter.ratio.value = 12;
+    if (!a || !master || musicGain) return;
+    const g = a.createGain();
+    musicGain = g;
+    g.gain.setValueAtTime(0.0001, a.currentTime);
+    if (!musicOut) {
       musicOut = a.createGain();
       musicOut.gain.value = volume * 1.2;
-      musicLimiter.connect(musicOut).connect(a.destination);
+      musicOut.connect(a.destination);
     }
-    musicGain.connect(musicLimiter);
-    musicNext = a.currentTime + 0.1;
-    musicTimer = window.setInterval(scheduleMusic, 30);
-    scheduleMusic();
+    g.connect(musicOut);
+    musicTrack ??= fetch("./audio/arena-music.mp3").then((r) => r.arrayBuffer()).then((d) => a.decodeAudioData(d)).catch(() => null);
+    void musicTrack.then((buf) => {
+      if (!buf || musicGain !== g) return;
+      const src = a.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(g);
+      src.start();
+      musicSource = src;
+      g.gain.setValueAtTime(0.0001, a.currentTime);
+      g.gain.exponentialRampToValueAtTime(LOBBY_LEVEL, a.currentTime + 1.5);
+    });
   },
   /** Fades the loop out and frees its nodes. */
   stop(): void {
@@ -198,20 +135,19 @@ export const lobbyMusic = {
 };
 
 const halt = (): void => {
-  if (!musicTimer) return;
-  window.clearInterval(musicTimer);
-  musicTimer = 0;
   const g = musicGain;
+  const src = musicSource;
   musicGain = null;
+  musicSource = null;
   if (g && ctx) {
     g.gain.cancelScheduledValues(ctx.currentTime);
     g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), ctx.currentTime);
     g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.6);
-    window.setTimeout(() => g.disconnect(), 800);
+    window.setTimeout(() => { src?.stop(); g.disconnect(); }, 800);
   }
 };
 
-// Background tabs throttle timers, which would garble the beat; rest instead.
+// Pause the music in background tabs.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) halt();
   else if (musicWanted) lobbyMusic.play();

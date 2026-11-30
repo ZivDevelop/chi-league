@@ -11,6 +11,7 @@ import { EARTH_EFFECTS } from './earth';
 import { FIRE_EFFECTS } from './fire';
 import { ULTIMATE_EFFECTS } from './ultimates';
 import { WATER_EFFECTS } from './water';
+import { MOVE_EFFECTS } from './moves';
 import type { AbilityEffects } from './types';
 
 // Keyed by ability id, so the four element files can never collide.
@@ -20,9 +21,10 @@ const EFFECTS: Record<string, AbilityEffects> = {
   ...FIRE_EFFECTS,
   ...EARTH_EFFECTS,
   ...ULTIMATE_EFFECTS,
+  ...MOVE_EFFECTS,
 };
 
 export const effectsFor = (ability: string): AbilityEffects | undefined => EFFECTS[ability];
 
-export type { AbilityEffects, Anchor, EffectContext } from './types';
+export type { AbilityEffects, Anchor, ChannelFrame, DashFrame, EffectContext } from './types';
 export { setOpacity } from './types';

@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { Bot } from '@/ai/bot';
 import { IMPACT, ARENA, FIGHTER } from '@/data/arena';
 import type { Appearance } from '@/data/appearance';
-import { ABILITY_SLOTS, SLOT_KEYS, abilityOf, activeAbilityOf } from '@/data/elements';
+import { ABILITY_SLOTS, SLOT_KEYS, abilityOf, activeAbilityOf, getKit } from '@/data/elements';
 import { aimConvergence } from '@/render/camera';
 import { Director } from './director';
 import { announcer, benderClip, teamClip, type Clip } from '@/audio/announcer';
@@ -430,7 +430,16 @@ export class MatchView implements FrameOwner {
   private callRingOut(fighter: number, elapsed: number): void {
     if (this.calledOut.has(fighter)) return;
     this.calledOut.set(fighter, this.world.tick);
-    if (!this.broadcasting) return;
+    if (!this.broadcasting) {
+      // Your own camera keeps control, but the moment still lands: the clock
+      // drops to slow motion, the frame pushes in and speed lines frame the flight.
+      if (this.opts.net) return;
+      const f = this.world.fighters[fighter];
+      this.slowMo(elapsed, 0.9, 0.25);
+      this.engine.camera.addPunch(0.7);
+      if (f) this.engine.impact.trigger('cast', 0.7, this.engine.toScreen(f.pos.x, f.y + 1, f.pos.z));
+      return;
+    }
     this.director.cue('ringOut', fighter, fighter, elapsed);
     this.slowMo(elapsed, 1.5, 0.3);
   }
@@ -1415,6 +1424,7 @@ export class MatchView implements FrameOwner {
           p.y -= this.views[id].group.position.y;
           return p;
         });
+        engine.impact.consume(w, w.events, engine.toScreen);
         this.present(w.events, elapsed);
         this.accumulator -= TICK_DT;
         steps += 1;
@@ -1742,9 +1752,12 @@ export class MatchView implements FrameOwner {
     const mine = this.opts.mine;
     this.presentLastStands(elapsed);
     this.presentPraise();
-    const kick = (amount: number) => {
+    /** Isotropic shake, plus (heavy hits only) a directional shove of the frame along the hit. */
+    const kick = (amount: number, dir?: { x: number; z: number; weight: number }) => {
       if (human !== undefined) this.engine.camera.addShake(amount);
-      else this.shake = Math.min(0.5, this.shake + amount * 0.6);
+      else this.shake = Math.min(0.3, this.shake + amount * 0.35);
+      const len = dir ? Math.hypot(dir.x, dir.z) : 0;
+      if (dir && dir.weight >= 0.45 && len > 1e-4) this.engine.camera.addKick(dir.x / len, dir.z / len, IMPACT.cameraKick * dir.weight);
     };
     for (const e of events) {
       switch (e.type) {
@@ -1770,7 +1783,7 @@ export class MatchView implements FrameOwner {
         case 'arc': sfx.attack(w.fighters[e.fighter].element); break;
         case 'hit': {
           sfx.hit(e.damage, e.element);
-          kick(0.02 + e.weight * 0.14);
+          kick(0.02 + e.weight * 0.14, { x: w.fighters[e.target].flinchDirX, z: w.fighters[e.target].flinchDirZ, weight: e.weight });
           this.duelRing?.pulse(0.4 + e.weight);
           this.actionFocus = e.target;
           this.director.focus(e.target);
@@ -1895,7 +1908,8 @@ export class MatchView implements FrameOwner {
         }
         case 'ringOut': {
           sfx.ringOut();
-          stage.cheer(1.2);
+          sfx.crowd('roar', 1.3);
+          stage.cheer(1.8);
           {
             // The splash: now say what it means. The numbers, from the side that is short.
             const alive = (t: number) => w.fighters.filter((f) => (f.team ?? 0) === t && f.state !== 'down' && !f.falling).length;
@@ -1919,6 +1933,7 @@ export class MatchView implements FrameOwner {
         case 'roundStart':
           sfx.roundStart();
           this.tape.length = 0;
+          for (const v of this.views) v.celebrate('');
           if (e.number === 1) { this.starSeat = this.findStar(); if (this.starSeat >= 0) setTimeout(() => { if (!this.disposed) announcer.say(['star_watch', ...this.elVo(this.starSeat)], 1); }, 4500); }
           this.calledOut.clear();
           if (e.clash || e.duel) {
@@ -1943,10 +1958,17 @@ export class MatchView implements FrameOwner {
           sfx.ko();
           stage.cheer(1);
           if (hero < 0) this.slowMo(elapsed, IMPACT.koSlowSeconds, IMPACT.koSlowScale);
+          // The round's last knockout gets the finisher look, tinted by the winners.
+          if (hero < 0 && e.winner !== null) {
+            const by = w.fighters.find((f) => (f.team ?? 0) === e.winner && f.state !== 'down');
+            if (by) this.engine.impact.trigger('finale', 1, this.engine.toScreen(by.pos.x, by.y + 1, by.pos.z), getKit(by.element).color);
+          }
           {
             const winners = w.fighters.map((f, i) => ({ f, i })).filter(({ f }) => e.winner !== null && (f.team ?? 0) === e.winner && f.state !== 'down');
             const star = winners[Math.floor(Math.random() * winners.length)]?.i ?? this.actionFocus;
             if (hero < 0) this.director.cue('roundEnd', star, star, elapsed);
+            // Winners still standing get a beat: the star nods, the rest fold their arms.
+            for (const { i } of winners) this.views[i]?.celebrate(i === star ? 'Yes' : 'Idle_FoldArms_Loop');
             const wins = w.round.teamWins ?? [0, 0];
             if (hero >= 0) { /* the clutch call has the mic */ } else if (e.winner === null) announcer.say(['draw'], 3);
             else if (wins[e.winner] < 3) {
@@ -1984,6 +2006,9 @@ export class MatchView implements FrameOwner {
               : ['full_time', this.teamVo(e.winner), 'win_match', this.oneOf('crowd', 'what_a_play')], 3);
           }
           this.duelRing?.sink();
+          w.fighters.forEach((f, i) => {
+            if (e.winner !== null && (f.team ?? 0) === e.winner && f.state !== 'down') this.views[i]?.celebrate('Dance_Loop');
+          });
           this.banner(won ? 'VICTORY!' : 'DEFEAT', won ? 'good' : 'bad', `${(r(w))[0]} – ${(r(w))[1]}`);
           break;
         }

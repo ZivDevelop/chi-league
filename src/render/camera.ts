@@ -44,7 +44,7 @@ export const aimConvergence = (targetDistance: number): number => {
  * lands where the camera used to be pointing.
  */
 export class ArenaCamera {
-  shakeIntensity = 0.65;
+  shakeIntensity = 0.38;
   readonly camera: THREE.PerspectiveCamera;
 
   private readonly desired = new THREE.Vector3();
