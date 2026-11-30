@@ -53,7 +53,16 @@ export const ARENA = {
  * metres and becomes the whole arena. Its edge (`radius`) is lethal all the way
  * round — whoever is knocked off it is rung out and loses the decider.
  */
-export const DUEL_RING = { radius: ARENA.halfWidth - 2, lift: 1.6 } as const;
+export const DUEL_RING = {
+  radius: ARENA.halfWidth - 2,
+  lift: 1.6,
+  /**
+   * The decider is fought hand to hand. Every bolt, beam and stream dies this
+   * far out from the caster, so nothing lands from across the platform: you
+   * have to close in and strike.
+   */
+  reach: 2.6,
+} as const;
 
 /**
  * THE TWO BOUNDARIES ARE NOT THE SAME BOUNDARY.

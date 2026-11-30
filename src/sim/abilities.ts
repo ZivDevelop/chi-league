@@ -1,6 +1,6 @@
 import { segmentDistance, sweptContact, sweptCone } from './contact';
 import { targets } from './context';
-import { FIGHTER } from '@/data/arena';
+import { DUEL_RING, FIGHTER } from '@/data/arena';
 import {
   ABILITY_SLOTS,
   abilityOf,
@@ -22,6 +22,25 @@ import type { Fighter, WorldState } from './types';
 import { TICK_DT, TICK_RATE, ticks } from './types';
 import { yawToDir } from './vec';
 import { requested, consume } from './input-buffer';
+
+/** The decider is melee only: beams and streams reach no further than a strike. */
+const reachIn = (world: WorldState, range: number): number => (world.round.ring ? Math.min(range, DUEL_RING.reach) : range);
+
+/**
+ * League decider: hand to hand. Only the basic-move combo can be thrown, and
+ * every press lands as a close strike (punch or kick) instead of a thrown
+ * body, so nothing flies off and fizzles at the ring's reach. A spread move's
+ * pellets fold into one blow worth a few of them.
+ */
+export const meleeOf = <D extends AbilityDef | null>(world: WorldState, def: D): D => {
+  if (!def || !world.round.ring) return def;
+  const fold = def.spread ? Math.min(def.spread.count, 3) * 0.6 : 1;
+  return {
+    ...def, kind: 'arc', range: DUEL_RING.reach, coneHalfAngle: 0.85,
+    projectile: undefined, spread: undefined, onImpact: undefined, hazard: undefined,
+    damage: Math.round(def.damage * fold * 10) / 10,
+  };
+};
 
 const SLOT_BUTTON: Record<AbilitySlot, number> = {
   primary: BUTTON.primary,
@@ -183,12 +202,13 @@ const tryStart = (world: WorldState, f: Fighter, cmd: InputCommand): void => {
       ? requested(f, cmd, button)
       : held(cmd, button) || requested(f, cmd, button);
     if (!wants) continue;
+    if (world.round.ring && slot !== 'primary') continue;
 
     const base = abilityOf(f, slot);
     // Resolve the chain BEFORE the affordability checks: on a chained ability
     // it is the step, not the parent, that names the price.
     const step = base.chain ? (world.tick >= f.chainResetAt ? 0 : f.chainIndex % base.chain.length) : 0;
-    const def = chainStepOf(base, step);
+    const def = meleeOf(world, chainStepOf(base, step));
 
     if (f.chi < def.chiCost) continue;
     if (def.ultCost !== undefined && f.ult < def.ultCost) continue;
@@ -227,7 +247,7 @@ const beginCast = (world: WorldState, f: Fighter, def: AbilityDef, step = 0): vo
 
 /** The moment a cast's windup completes. */
 const fire = (world: WorldState, f: Fighter, opponent: Fighter, cmd?: InputCommand): void => {
-  const def = findActive(f);
+  const def = meleeOf(world, findActive(f));
   if (!def) {
     toIdle(f);
     return;
@@ -371,7 +391,7 @@ const resolveHitscan = (
   opponent: Fighter,
   def: AbilityDef,
 ): DamageResult | null => {
-  const range: number = def.range ?? 30;
+  const range: number = reachIn(world, def.range ?? 30);
   world.events.push({
     type: 'beam',
     pitch: world.mode ? f.aimPitch ?? 0 : 0,
@@ -556,7 +576,7 @@ const updateSustained = (
         // Dragon's Breath is a skill rather than a formality.
         if (def.hazard) {
           const aim = yawToDir(f.yaw);
-          const reach = (def.range ?? 8) * 0.55;
+          const reach = reachIn(world, (def.range ?? 8) * 0.55);
           spawnHazard(world, f, f.pos.x + aim.x * reach, f.pos.z + aim.z * reach, def.hazard);
         }
         // The cone spreads as it travels, so its vertical reach is forgiving —
@@ -564,7 +584,7 @@ const updateSustained = (
         const channelTargets = world.mode ? targets(world, f) : [opponent];
         for (const opponent of channelTargets) {
         if (
-          inCone(f.pos, f.yaw, opponent.pos, opponent.radius, def.range ?? 6, def.coneHalfAngle ?? 0.35) &&
+          inCone(f.pos, f.yaw, opponent.pos, opponent.radius, reachIn(world, def.range ?? 6), def.coneHalfAngle ?? 0.35) &&
           overlapsHeight(opponent, f.y + 0.2 + (world.mode?Math.tan(f.aimPitch??0)*Math.hypot(opponent.pos.x-f.pos.x,opponent.pos.z-f.pos.z):0), f.y + 2.4 + (world.mode?Math.tan(f.aimPitch??0)*Math.hypot(opponent.pos.x-f.pos.x,opponent.pos.z-f.pos.z):0)) &&
           !(world.mode?world.sceneryRay?.({...f.pos,y:f.y+1.2},{...opponent.pos,y:f.y+1.2+Math.tan(f.aimPitch??0)*Math.hypot(opponent.pos.x-f.pos.x,opponent.pos.z-f.pos.z)}):false) &&
           !(world.mode?sweepAgainstWalls(world,f.pos.x,f.pos.z,opponent.pos.x,opponent.pos.z,f.y+1.2,.1,f.id):blockedByWall(world, f.pos, opponent.pos, f.y + 1.2, f.id))
@@ -597,7 +617,7 @@ const updateSustained = (
 
 /** Contacts are resolved after both fighters move, using the same authored reach as VFX. */
 export function resolveActiveContacts(world: WorldState, f: Fighter): void {
-  const def = findActive(f);
+  const def = meleeOf(world, findActive(f));
   if (!def || (f.state !== 'active' && !(f.state === 'dash' && def.kind === 'dash'))) return;
   for (const opponent of targets(world, f)) {
     if (f.activeHitTargets.includes(opponent.id)) continue;

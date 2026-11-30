@@ -26,12 +26,18 @@ import {
   STAGGER,
   SURF_STANCE,
   lerpPose,
+  mirrorPose,
   rigRotation,
   type Euler3,
   type Pose,
 } from './poses';
 import { buildRig, type Rig } from './rig';
 import { requestSkinnedAssets, skinnedEnabled, skinnedReady, SkinnedBody } from './skinned-body';
+
+/** Weight on the rear leg: the load before a strike (right hand leading). */
+const WEIGHT_BACK: Pose = { hipL: [0.32, 0, 0.12], kneeL: [-0.3, 0, 0], hipR: [0.42, 0, -0.14], kneeR: [-1.05, 0, 0] };
+/** Stepped in: lead knee bent over the toe, rear leg driving long. */
+const WEIGHT_STEP: Pose = { hipL: [0.78, 0, 0.12], kneeL: [-1.05, 0, 0], hipR: [-0.5, 0, -0.12], kneeR: [-0.35, 0, 0] };
 
 const hex = (value: string | undefined, fallback: number): number => (value && /^#[0-9a-f]{6}$/i.test(value) ? Number.parseInt(value.slice(1), 16) : fallback);
 
@@ -302,6 +308,20 @@ export class FighterView {
       for (const joint of ['hipL', 'hipR', 'kneeL', 'kneeR'] as const) pose[joint] = locomotion[joint];
     }
     if(authored && legModeOf(authored)==='grounded' && fighter.grounded)locomotion=GUARD;
+    // Weight: the whole body loads back, steps in and drops into the strike.
+    const weight = authored ? null : this.attackWeight(fighter, def);
+    if (weight) {
+      const { load, strike, w, hand } = weight;
+      const lean = w * (0.28 * strike - 0.12 * load);
+      const twist = hand * w * (0.34 * load - 0.42 * strike);
+      const spine = pose.spine ?? [0, 0, 0], hips = pose.hips ?? [0, 0, 0];
+      pose = { ...pose, spine: [spine[0] + lean, spine[1] + twist * 0.6, spine[2]], hips: [hips[0] + lean * 0.4, hips[1] + twist, hips[2]] };
+      if (!locomotion && !this.trackLegs && fighter.grounded) {
+        const stance = (legs: Pose) => (hand < 0 ? mirrorPose(legs) : legs);
+        pose = lerpPose(pose, { ...pose, ...stance(WEIGHT_BACK) }, load * 0.8);
+        pose = lerpPose(pose, { ...pose, ...stance(WEIGHT_STEP) }, strike);
+      }
+    }
     // The attack timeline already eases motion; filtering again would delay contact.
     const committed = fighter.state === 'cast' || fighter.state === 'active' || fighter.state === 'recovery' || (fighter.state === 'dash' && !fighter.activeAbility);
     this.applyPose(pose, committed ? 1 : 1 - Math.exp(-18 * dt));
@@ -309,6 +329,13 @@ export class FighterView {
     this.updateBody(fighter, planarSpeed, dt, elapsed);
     // After foot planting, so the hop lifts both feet off the deck.
     if (this.rise > 0) this.rig.body.position.y += this.rise;
+    if (weight) {
+      // The body faces -Z: rock back onto the rear leg, then drive through the
+      // target and sink. The feet stay planted, so the knees take the drop.
+      const { load, strike, w } = weight;
+      this.rig.body.position.z += w * (0.14 * load - 0.42 * strike);
+      if (this.rise <= 0) this.rig.body.position.y -= w * (0.05 * load + 0.13 * Math.max(0, strike));
+    }
     this.alignReleaseHand(fighter);
     this.updateEffects(world, fighter, planarSpeed, elapsed);
     this.updateHitReaction(world, fighter);
@@ -623,6 +650,36 @@ export class FighterView {
     const s = sampleMove(track, 'active', 0, 0, 1);
     this.rise = s.rise;
     return s.pose;
+  }
+
+  /**
+   * How far into its wind-up (load) and its strike a committed attack is, for
+   * the whole-body weight shift. Strike overshoots slightly on the way back, so
+   * the body springs home instead of sliding.
+   */
+  private attackWeight(f: Fighter, def: ReturnType<typeof chainStepOf> | null): { load: number; strike: number; w: number; hand: number } | null {
+    if (!def || !f.activeAbility) return null;
+    if (f.state !== 'cast' && f.state !== 'active' && f.state !== 'recovery') return null;
+    const w = def.combat.weight === 'light' ? 0.65 : def.combat.weight === 'heavy' ? 1 : 1.2;
+    const hand = def.hand ?? 1;
+    const ease = (x: number) => 1 - (1 - x) ** 3;
+    let load = 0, strike = 0;
+    if (f.state === 'cast') {
+      const span = Math.max(1, f.stateUntil - f.castStartedAt);
+      const t = Math.min(1, Math.max(0, (this.renderTick - f.castStartedAt) / span));
+      const frac = def.combat.weight === 'ultimate'
+        ? Math.min(0.22, Math.max(0.1, 8 / span))
+        : Math.min(0.5, Math.max(0.24, (span <= 8 ? span * 0.45 : Math.min(6, span * 0.35)) / span));
+      const pre = 1 - frac;
+      if (t < pre) load = ease(t / pre);
+      else { strike = ease((t - pre) / frac); load = 1 - strike; }
+    } else if (f.state === 'active') strike = 1;
+    else {
+      const t = Math.min(1, Math.max(0, (this.renderTick - f.recoveryStartedAt) / Math.max(1, f.stateUntil - f.recoveryStartedAt)));
+      const x = Math.max(0, (t - 0.12) / 0.88);
+      strike = x <= 0 ? 1 : Math.exp(-4.2 * x) * Math.cos(5.2 * x) * (1 - x ** 3);
+    }
+    return { load, strike, w, hand };
   }
 
   private castPose(_world: WorldState, f: Fighter): Pose {

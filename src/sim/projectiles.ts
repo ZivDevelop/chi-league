@@ -1,6 +1,6 @@
 import { launchVelocity } from './aim';
 import { targets, hostile } from './context';
-import { distanceToEdge } from '@/data/arena';
+import { DUEL_RING, distanceToEdge } from '@/data/arena';
 import type { AbilityDef } from '@/data/elements';
 import { BLOCK_PARRY_WINDOW, applyDamage, rewardParry } from './combat';
 import { spawnHazard } from './hazards';
@@ -171,7 +171,8 @@ const spawnOne = (
     damage: def.damage,
     poiseDamage: def.poiseDamage,
     knockback: def.knockback,
-    expiresAt: world.tick + ticks(spec.lifetime),
+    // The decider is melee only: a shot is a point-blank strike that dies at arm's reach.
+    expiresAt: world.tick + Math.max(1, ticks(world.round.ring && spec.speed > 0 ? Math.min(spec.lifetime, DUEL_RING.reach / spec.speed) : spec.lifetime)),
     // Fired from the caster's own elevation, so an airborne shot flies high.
     height: f.y + spec.height,
     // A lob leaves the hand climbing; a flat shot does not.

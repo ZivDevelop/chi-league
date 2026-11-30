@@ -417,6 +417,69 @@ export const MOVE_ANIM: Record<string, MoveTrack | MoveTrack[]> = {
 
 function P2(base: MoveTrack, o: Partial<MoveTrack>): MoveTrack { return { ...base, ...o }; }
 
+/* ================================================================== */
+/* THE FIVE-HIT COMBO (every primary).                                  */
+/* ================================================================== */
+
+/*
+ * Combo kicks are authored big on purpose: the leg goes to head height, the
+ * torso counter-leans, and the follow-through HOLDS the extension instead of
+ * pulling the knee straight back, so the kick is on screen long enough to read.
+ */
+const CK_SNAP = T(P(GUARD, { spine: [0.05, 0.2, 0] }),
+  P(ARMS_GUARD_HIGH, LEGS_CHAMBER_R, { spine: [-0.1, 0.15, 0], hipR: [1.85, 0, -0.12], kneeR: [-2.2, 0, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.5, 0, 0], neck: [0.3, 0, 0], hipL: [0.22, 0, 0.12], kneeL: [-0.5, 0, 0], hipR: [2.25, 0, -0.08], kneeR: [-0.02, 0, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.42, 0, 0], neck: [0.25, 0, 0], hipL: [0.2, 0, 0.12], kneeL: [-0.45, 0, 0], hipR: [2.0, 0, -0.1], kneeR: [-0.2, 0, 0] }),
+  { legs: true });
+const CK_SPIN = T(P(GUARD, { spine: [0.1, 0.6, 0] }),
+  P(SPIN_LOAD, LEGS_CHAMBER_R, { hipR: [1.2, 0, -0.4], kneeR: [-1.9, 0, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.6, -0.5, 0.6], neck: [0.3, 0.5, 0], hipL: [0.2, 0, 0.14], kneeL: [-0.45, 0, 0], hipR: [1.45, -0.45, -1.8], kneeR: [-0.02, 0, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.45, -0.4, 0.45], neck: [0.2, 0.4, 0], hipL: [0.2, 0, 0.14], kneeL: [-0.45, 0, 0], hipR: [1.2, -0.35, -1.5], kneeR: [-0.35, 0, 0] }),
+  { legs: true, spin: 1 });
+const CK_FLY = T(P(CROUCH, ARMS_GUARD_HIGH),
+  P(ARMS_GUARD_HIGH, LEGS_TUCK, { spine: [0.15, 0.3, 0], hipR: [1.9, 0, -0.1], kneeR: [-2.3, 0, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.5, -0.25, 0.15], neck: [0.3, 0.1, 0], hipL: [1.5, 0, 0.12], kneeL: [-2.1, 0, 0], hipR: [2.15, 0, -0.1], kneeR: [-0.02, 0, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.4, -0.2, 0.1], hipL: [1.3, 0, 0.12], kneeL: [-1.9, 0, 0], hipR: [1.9, 0, -0.1], kneeR: [-0.15, 0, 0] }),
+  { legs: true, rise: [0, 0.3, 0.62, 0.3] });
+const CK_AXE = T(P(GUARD, LEGS_BACK),
+  P(ARMS_LIFT, { spine: [-0.35, 0, 0], hipL: [0.2, 0, 0.12], kneeL: [-0.4, 0, 0], hipR: [2.5, 0, -0.15], kneeR: [-0.05, 0, 0] }),
+  P(ARMS_LOW, LEGS_STOMP_R, { spine: [0.5, 0, 0], shoulderL: [-0.9, 0, 0.55], shoulderR: [-0.9, 0, -0.55] }),
+  P(ARMS_LOW, LEGS_HORSE, { spine: [0.4, 0, 0] }),
+  { legs: true, rise: [0, 0.2, 0, 0] });
+
+/**
+ * Each element's kicks for the basic-move combo: the snap kick (press 2), the
+ * spinning kick (press 4) and the finishing kick (press 5). Presses 1 and 3
+ * are the move's own hand strike, right then left. All five are 'fixed' so
+ * the hand the sim throws from (data/elements.ts comboize) always matches.
+ */
+const COMBO_KICKS: Record<string, [MoveTrack, MoveTrack, MoveTrack]> = {
+  fire: [CK_SNAP, CK_SPIN, CK_FLY],
+  water: [CK_SNAP, P2(CK_SPIN, { spin: 1 }), CK_FLY],
+  earth: [CK_SNAP, CK_SPIN, CK_AXE],
+  air: [P2(CK_SNAP, { rise: [0, 0.08, 0.2, 0.1] }), P2(CK_SPIN, { rise: [0, 0.1, 0.25, 0.1] }), P2(CK_FLY, { spin: 1 })],
+};
+const fixed = (t: MoveTrack): MoveTrack => ({ ...t, side: 'fixed' });
+const comboTracks = (element: string, lead: MoveTrack, rear: MoveTrack): MoveTrack[] => {
+  const [kick, spin, finisher] = COMBO_KICKS[element] ?? COMBO_KICKS.fire;
+  return [
+    fixed(lead),
+    fixed(kick),
+    rear.side === 'fixed' ? rear : fixed(mirrorTrack(rear)),
+    fixed(mirrorTrack(spin)),
+    fixed(finisher),
+  ];
+};
+for (const element of PLAYABLE_ELEMENTS) for (const def of getKit(element).options.primary) {
+  if ((def.chain?.length ?? 0) !== 5) continue;
+  const key = def.id === 'updraft' && def.kind === 'projectile' ? 'updraft#projectile' : def.id;
+  const entry = MOVE_ANIM[key];
+  if (!entry) continue;
+  const lead = Array.isArray(entry) ? entry[0] : entry;
+  const rear = Array.isArray(entry) ? entry[1] ?? entry[0] : entry;
+  MOVE_ANIM[key] = comboTracks(element, lead, rear);
+}
+
 /** Table key for a definition, resolving the `updraft` id collision by kind. */
 export const moveKey = (def: Pick<AbilityDef, 'id' | 'kind'>): string =>
   def.id === 'updraft' && def.kind === 'projectile' ? 'updraft#projectile' : def.id;

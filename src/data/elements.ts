@@ -1782,6 +1782,96 @@ for (const entry of TRAINABLE_MOVES) ARENA_VARIANTS.push(entry);
 
 for (const [id, slot, def] of ARENA_VARIANTS) KITS[id].options[slot].push(def);
 
+/* ------------------------------------------------------------------ */
+/*  THE FIVE-HIT COMBO                                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Every basic move (the primary slot) is a five-press combo, not one throw on
+ * repeat: lead hand, kick, rear hand, spinning kick, then a finishing kick
+ * that sends a heavier shot. Moves that already had a three-press chain keep
+ * their own opener, second hand and payoff; the kicks slot in between.
+ *
+ * The four set-up presses hit a little lighter than the old single throw and
+ * the finisher much harder, so a completed combo deals about what five plain
+ * throws did — the reward is the stagger and the shove at the end, which you
+ * lose if you are knocked out of the rhythm.
+ *
+ * Hands follow the sim's convention (+1 is the rig's left side): the opener
+ * leaves the right hand, the third press the left.
+ */
+const FINISHER_NAME: Record<ElementId, string> = {
+  fire: 'Blazing Kick',
+  water: 'Crashing Wave Kick',
+  earth: 'Rockfall Stomp',
+  air: 'Gale Kick',
+};
+const COMBO_SETUP = 0.92;
+
+const stepFromDef = (def: AbilityDef): ChainStep => ({
+  name: def.name,
+  chiCost: def.chiCost,
+  castTime: def.castTime,
+  recovery: def.recovery,
+  damage: def.damage,
+  poiseDamage: def.poiseDamage,
+  knockback: def.knockback,
+  projectile: def.projectile,
+  spread: def.spread,
+  status: def.status,
+});
+
+const round1 = (v: number): number => Math.round(v * 10) / 10;
+
+/**
+ * A kick needs longer on screen than a jab or nobody sees the leg. Slower
+ * presses scale their damage with the extra time, so the combo's damage per
+ * second stays where the move's own numbers put it.
+ */
+const kickTiming = (s: ChainStep, cast: number, recovery: number): Pick<ChainStep, 'castTime' | 'recovery' | 'damage'> => {
+  const castTime = Math.max(s.castTime, cast), rec = Math.max(s.recovery, recovery);
+  const stretch = (castTime + rec) / (s.castTime + s.recovery);
+  return { castTime, recovery: rec, damage: round1(s.damage * (1 + (stretch - 1) * 0.6)) };
+};
+
+const comboize = (element: ElementId, def: AbilityDef): void => {
+  if (def.studioSequence || (def.chain && def.chain.length >= 5)) return;
+  const had = def.chain && def.chain.length > 0 ? def.chain : null;
+  const lighter = (s: ChainStep): ChainStep => had ? s : {
+    ...s, damage: round1(s.damage * COMBO_SETUP), poiseDamage: round1(s.poiseDamage * COMBO_SETUP),
+  };
+  const lead = lighter(had ? had[0] : stepFromDef(def));
+  const rear = had && had.length > 1 ? had[1] : lead;
+  const finisher: ChainStep = had && had.length > 2 ? { ...had[had.length - 1] } : {
+    ...lead,
+    name: FINISHER_NAME[element],
+    chiCost: Math.round(def.chiCost * 1.4),
+    castTime: def.castTime + 0.06,
+    recovery: def.recovery + 0.1,
+    damage: round1(def.damage * 1.6),
+    poiseDamage: round1(def.poiseDamage * 1.8),
+    knockback: round1(def.knockback * 1.6),
+    projectile: def.projectile && {
+      ...def.projectile,
+      radius: def.projectile.radius * 1.35,
+      speed: def.projectile.speed * 1.05,
+    },
+  };
+  def.chain = [
+    { ...lead, hand: -1 },
+    { ...lead, name: 'Snap Kick', hand: -1, ...kickTiming(lead, 0.15, 0.3) },
+    { ...rear, hand: 1 },
+    { ...rear, name: 'Spinning Kick', hand: 1, ...kickTiming(rear, 0.19, 0.34) },
+    { ...finisher, hand: -1, ...kickTiming(finisher, 0.22, 0.42) },
+  ];
+  def.chainWindow ??= 0.6;
+  // The headline numbers mirror the opener (see Fire Fan).
+  def.damage = lead.damage;
+  def.poiseDamage = lead.poiseDamage;
+};
+
+for (const id of PLAYABLE_ELEMENTS) for (const def of KITS[id].options.primary) comboize(id, def);
+
 /**
  * What a league bender can walk onto the deck holding: the ranged half of each
  * kit plus the arena variants. Point-blank moves (dashes, self-centred bursts,

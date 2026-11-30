@@ -388,6 +388,8 @@ export class Bot {
     // the Trickster wobbles most, the Zoner barely at all.
     this.committedRange += randomSpread(rng, this.persona.mixup * 2.5) + this.standoff;
     this.committedRange = Math.max(2.5, this.committedRange);
+    // The decider is melee only: nothing reaches from range, so fight in the pocket.
+    if (world.round.ring) this.committedRange = 1.8 + random(rng) * 0.6;
 
     // Occasionally set up a feint: give ground for a beat while holding fire, to
     // draw a whiff we can then punish. Only from a neutral, in-range footing.
@@ -601,6 +603,10 @@ export class Bot {
     if (me.state === 'idle' && world.tick < this.nextAttackTick) return 0;
     // Mid-feint: hold fire. The whole point is to look like an opening.
     if (world.tick < this.feintUntilTick) return 0;
+    // Decider: every strike dies at arm's reach, so swinging from further out is wasted chi.
+    if (world.round.ring && distance > DUEL_RING.reach + 1.6) return 0;
+    // Hand to hand: only the combo exists, so just keep the string going.
+    if (world.round.ring) return BUTTON.primary;
 
     const ult = abilityOf(me, 'ultimate');
     const secondary = abilityOf(me, 'secondary');

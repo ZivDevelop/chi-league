@@ -1,4 +1,4 @@
-import { ARENA } from '@/data/arena';
+import { ARENA, DUEL_RING } from '@/data/arena';
 import * as THREE from 'three';
 import { flowingAttack } from './effects/flow';
 import {
@@ -497,7 +497,8 @@ export class Vfx implements EffectContext {
         return;
       }
 
-      const range = def.range ?? 6;
+      // The decider is melee only, and the stream is drawn as short as it reaches.
+      const range = world.round.ring ? Math.min(def.range ?? 6, DUEL_RING.reach) : def.range ?? 6;
       let stream = existing;
       const p = paletteOf(f.element);
       const radius = Math.tan(def.coneHalfAngle ?? 0.35) * range;
