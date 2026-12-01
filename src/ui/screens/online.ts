@@ -3,11 +3,12 @@
  * the lobby, pick an element, and the host starts the match. Empty seats are AI
  * benders unless the host turns AI off, which allows 1v1, 1v2 and so on.
  */
-import type { ElementId } from '@/data/elements';
+import { ABILITY_SLOTS, PLAYABLE_ELEMENTS, SLOT_KEYS, abilityById, slotOptions, type ElementId, type Loadout } from '@/data/elements';
 import type { Engine } from '@/game/engine';
 import { MatchView } from '@/game/match-view';
+import { arenaStaples } from '@/net/online-loadout';
 import { buildOnlineMatch } from '@/net/online-match';
-import { Room, SEATS, type LobbyState } from '@/net/room';
+import { Room, SEATS, type LobbyPlayer, type LobbyState } from '@/net/room';
 import { h, modal, toast } from '../dom';
 import { ELEMENT_COLOR, ELEMENT_ICON, ELEMENT_NAME } from '../portrait';
 import { lobbyMusic, ui } from '../ui-sfx';
@@ -22,7 +23,6 @@ export interface OnlineHost {
   exit(): void;
 }
 
-const PICKS: ElementId[] = ['fire', 'water', 'earth', 'air'];
 const NAME_KEY = 'chi-online-name';
 /** How hard a dropped guest tries to get back in before giving up. */
 const RETRIES = 6;
@@ -98,14 +98,64 @@ export const openOnline = (host: OnlineHost, invite?: string): void => {
   else setTimeout(() => name.focus(), 50);
 };
 
+const moveNames = (element: ElementId, loadout: Loadout): string =>
+  ABILITY_SLOTS.map((slot) => abilityById(element, loadout[slot])?.name).join(' · ');
+
+const editMoves = (player: LobbyPlayer, equip: (draft: Loadout) => void, onClose: () => void): (() => void) => {
+  const { element } = player;
+  const draft = { ...(player.loadout ?? arenaStaples(element)) };
+  const fields = ABILITY_SLOTS.map((slot) => {
+    const options = slotOptions(element, slot);
+    const picker = h('select', { id: `online-move-${slot}` },
+      ...options.map((move) => h('option', { value: move.id }, move.name))) as HTMLSelectElement;
+    const description = h('p.loadout-blurb', { id: `online-move-${slot}-description` });
+    const details = h('p.loadout-stats');
+    picker.setAttribute('aria-describedby', description.id);
+    const display = () => {
+      picker.value = draft[slot];
+      const move = options.find((option) => option.id === draft[slot])!;
+      description.textContent = move.blurb;
+      details.textContent = slot === 'ultimate'
+        ? `${move.castTime}s wind-up · Ultimate charge`
+        : `${move.chiCost} chi · ${move.cooldown}s cooldown`;
+    };
+    picker.addEventListener('change', () => { draft[slot] = picker.value; display(); });
+    display();
+    return { picker, display, row: h('div.loadout-slot', null,
+      h('label', { for: picker.id }, slot, h('kbd', null, SLOT_KEYS[slot])), picker, description, details) };
+  });
+  const reset = h('button.btn.ghost', { type: 'button', onclick: () => {
+    Object.assign(draft, arenaStaples(element));
+    fields.forEach((field) => field.display());
+  } }, 'Use arena staples') as HTMLButtonElement;
+  const save = h('button.btn.primary', { type: 'submit' }, 'Equip moves') as HTMLButtonElement;
+  const form = h('form.online-loadout', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'online-loadout-title', onsubmit: (event) => {
+    event.preventDefault();
+    fields.forEach((field) => { field.picker.disabled = true; });
+    reset.disabled = save.disabled = true;
+    save.textContent = 'Equipping…';
+    equip(draft);
+  } },
+  h('h2', { id: 'online-loadout-title' }, `${ELEMENT_NAME[element]} moves`),
+  h('p.lead', null, 'Choose one move per slot. Close-range attacks may need an opponent near the center line.'),
+  h('div.loadout-grid', null, ...fields.map((field) => field.row)),
+  h('div.modal-actions', null, reset, h('button.btn.ghost', { type: 'button', onclick: () => close() }, 'Cancel'), save));
+  const close = modal(form, { wide: true, className: 'online-loadout-backdrop', onClose });
+  fields[0].picker.focus();
+  return close;
+};
+
 /** The room: six seats, your element, and the host's Start button. `guestName` is set for guests, who reconnect on a drop. */
 const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => {
   let view: MatchView | null = null;
+  let closeEditor: (() => void) | undefined;
+  let requestedMoves: Loadout | undefined;
   const code = room.state.code;
   const unload = () => room.leave();
   window.addEventListener('beforeunload', unload);
   if (!room.isHost) markUrl(code);
   const leave = () => {
+    closeEditor?.();
     room.onClose = () => undefined;
     room.leave();
     window.removeEventListener('beforeunload', unload);
@@ -116,6 +166,10 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
   const render = (s: LobbyState) => {
     if (view) return;
     const me = room.me;
+    const equipped = me?.loadout;
+    const pending = requestedMoves;
+    const confirmed = pending && equipped && ABILITY_SLOTS.every((slot) => equipped[slot] === pending[slot]);
+    if (confirmed) closeEditor?.();
     const noAi = !!s.noAi;
     const seat = (i: number) => {
       const p = s.players.find((q) => q.seat === i);
@@ -124,15 +178,29 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
         return h('button.seat.empty', { onclick: () => { ui.soft(); room.pick(i, me?.element ?? 'fire'); }, title: 'Sit here' },
           h('span.seat-icon', null, noAi ? '⬜' : '🤖'), h('span.seat-name', null, noAi ? 'Empty seat' : 'AI bender'), h('span.seat-hint', null, 'Click to sit here'));
       }
-      return h(`div.seat${mine ? '.me' : ''}`, { style: `--el:${ELEMENT_COLOR[p.element]}` },
+      return h(`div.seat${mine ? '.me' : ''}`, {
+        style: `--el:${ELEMENT_COLOR[p.element]}`, title: p.loadout ? moveNames(p.element, p.loadout) : undefined,
+      },
         h('span.seat-icon', null, ELEMENT_ICON[p.element]),
         h('span.seat-name', null, p.name, p.id === s.hostId ? ' 👑' : '', mine ? ' (you)' : ''),
         h('span.seat-hint', null, ELEMENT_NAME[p.element]));
     };
     const side = (label: string, from: number) => h('div.lobby-side', null, h('h3', null, label), ...[0, 1, 2].map((k) => seat(from + k)));
-    const picker = h('div.el-picks', null, ...PICKS.map((e) => h(`button.btn.small${me?.element === e ? '.primary' : ''}`, {
+    const picker = h('div.el-picks', null, ...PLAYABLE_ELEMENTS.map((e) => h(`button.btn.small${me?.element === e ? '.primary' : ''}`, {
       onclick: () => { ui.soft(); room.pick(me?.seat ?? 0, e); },
     }, `${ELEMENT_ICON[e]} ${ELEMENT_NAME[e]}`)));
+    const edit = h('button.btn.small', { disabled: !me, onclick: () => {
+      if (!me || closeEditor) return;
+      ui.click();
+      closeEditor = editMoves(me, (draft) => {
+        requestedMoves = draft;
+        room.equipMoves(me.element, draft);
+      }, () => {
+        closeEditor = undefined;
+        requestedMoves = undefined;
+        edit.focus();
+      });
+    } }, 'Edit moves');
 
     const link = inviteLink(s.code);
     const copyBtn = h('button.btn.primary', {
@@ -161,7 +229,8 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
       h('div.tag', null, room.isHost ? 'Send your friends the invite link. It opens the game and puts them straight in this room.' : 'You are in! Pick a seat and an element. The host starts the match.'),
       invite,
       h('div.lobby-teams', null, side('🏠 Home', 0), h('div.lobby-vs', null, 'VS'), side('✈️ Away', 3)),
-      h('div.field', null, h('label', null, 'Your element'), picker),
+      h('div.online-kit', null, h('div.field', null, h('label', null, 'Your element'), picker),
+        edit, me && equipped ? h('p.online-equipped', null, moveNames(me.element, equipped)) : null),
       h('div.ai-row', null, aiToggle),
       h('div.menu', null,
         ...(room.isHost
@@ -170,6 +239,7 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
         h('button.btn.ghost', { onclick: () => { ui.click(); leave(); } }, '↩ Leave room')),
       h('div.foot', null, 'Online · peer-to-peer · the host\'s connection runs the match'),
     ));
+    if (confirmed) { edit.focus({ preventScroll: true }); ui.good(); }
   };
 
   const back = () => {
@@ -215,6 +285,7 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
 
   room.onLobby = render;
   room.onStart = (start, rejoined) => {
+    closeEditor?.();
     const { match, teams } = buildOnlineMatch(start);
     const seat = room.seat;
     const mine = (start.seats[seat]?.team ?? (seat >= 3 ? 1 : 0)) as 0 | 1;
@@ -245,6 +316,7 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
     back();
   };
   room.onClose = (reason) => {
+    closeEditor?.();
     view?.dispose();
     view = null;
     host.setInMatch(false);

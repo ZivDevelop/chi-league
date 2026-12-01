@@ -10,7 +10,7 @@
 import { Bot } from '@/ai/bot';
 import { FIGHTER } from '@/data/arena';
 import { adjustTier, PERSONALITIES, type Personality, type PlayDifficulty } from '@/ai/tiers';
-import type { ElementId } from '@/data/elements';
+import type { ElementId, Loadout } from '@/data/elements';
 import { emptyCommand, type InputCommand } from '@/input/command';
 import { createRng, random, type RngState } from '@/sim/rng';
 import { TICK_RATE, ticks, type WorldState } from '@/sim/types';
@@ -154,6 +154,8 @@ export interface MatchOptions {
    * depend on which of those humans is local (humanSeat stays unset).
    */
   humanSeats?: number[];
+  /** Online loadouts supplied by the host, keyed by bender ID. */
+  customLoadouts?: ReadonlyMap<string, Loadout>;
 }
 
 const ELEMENT_WORD: Record<ElementId, string> = { fire: 'firebender', water: 'waterbender', earth: 'earthbender', air: 'airbender' };
@@ -222,12 +224,13 @@ export class LeagueMatch {
     const { home, away, seed, playoffs } = options;
     this.benders = [...home.lineup, ...away.lineup];
     const stats = this.benders.map((b, i) => effectiveStats(b, { playoffs, home: i < home.lineup.length, bond: (i < home.lineup.length ? home : away).bond }));
+    const slots = this.benders.map((b, i) => {
+      const slot = slotOf(b, stats[i]);
+      return { ...slot, loadout: options.customLoadouts?.get(b.id) ?? slot.loadout };
+    });
     this.world = createLeagueWorld({
       seed,
-      teams: [
-        home.lineup.map((b, i) => slotOf(b, stats[i])),
-        away.lineup.map((b, i) => slotOf(b, stats[home.lineup.length + i])),
-      ],
+      teams: [slots.slice(0, home.lineup.length), slots.slice(home.lineup.length)],
     });
     this.world.fighters.forEach((f, i) => { f.damageResistance = toughnessOf(this.benders[i]); this.stand[i] = 0; });
     this.world.venue = options.venue;
