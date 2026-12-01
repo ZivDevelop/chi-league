@@ -148,6 +148,7 @@ export class App {
     engine.setVolume(this.settings.volume);
     ui.setVolume(this.settings.volume);
     announcer.setVolume(this.settings.volume);
+    announcer.setMode(this.settings.commentary);
     // Decode the voice clips on the first click, long before the first match needs them.
     window.addEventListener('pointerdown', () => announcer.preload(), { once: true });
     // Browsers only let audio start from a gesture, so the music waits for the first click.
@@ -231,8 +232,8 @@ export class App {
       h('h2', null, `${F.name} unlocked`),
       h('p.lead', null, F.text),
       h('div.modal-actions', null,
-        h('button.btn.ghost', { onclick: () => close() }, 'Later'),
-        F.screen ? h('button.btn.primary', { onclick: () => { close(); this.go(F.screen!); } }, 'Show me →') : null)));
+        h('button.btn.ghost', { onclick: () => close() }, '⏰ Later'),
+        F.screen ? h('button.btn.primary', { onclick: () => { close(); this.go(F.screen!); } }, '👀 Show me') : null)));
   }
 
   /** The first-visit tip for the current screen, as one dismissible line, or null once dismissed. */
@@ -250,8 +251,8 @@ export class App {
     ui.click();
     const close = modal(h('div.gloss-card', null, h('div.gloss-icon', null, icon), h('p', null, text),
       h('div.modal-actions', null,
-        h('button.btn.ghost', { onclick: () => { close(); this.tour(); } }, 'Replay the tour'),
-        h('button.btn.primary', { onclick: () => close() }, 'Got it'))));
+        h('button.btn.ghost', { onclick: () => { close(); this.tour(); } }, '🗺️ Replay the tour'),
+        h('button.btn.primary', { onclick: () => close() }, '✅ Got it'))));
   }
 
   private hotkey(e: KeyboardEvent): void {
@@ -354,8 +355,8 @@ export class App {
           h('div.field', null, h('label', null, 'Team colours'), swatches)),
         preview),
       h('div.modal-actions', null,
-        h('button.btn.ghost', { onclick: () => close() }, 'Cancel'),
-        h('button.btn.primary.big', { onclick: start }, 'Start career →')),
+        h('button.btn.ghost', { onclick: () => close() }, '↩ Cancel'),
+        h('button.btn.primary.big', { onclick: start }, '🚀 Start career')),
     ));
     setTimeout(() => name.select(), 50);
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
@@ -397,6 +398,11 @@ export class App {
       onclick: () => { s.music = on; saveSettings(s); ui.soft(); if (on) lobbyMusic.play(); else lobbyMusic.stop(); drawMusic(); },
     }, label)));
     drawMusic();
+    const voices = h('div.seg');
+    const drawVoices = () => voices.replaceChildren(...([['Full booth', 'full'], ['Announcer only', 'solo'], ['Off', 'off']] as const).map(([label, v]) => h(`button${s.commentary === v ? '.on' : ''}`, {
+      onclick: () => { s.commentary = v; saveSettings(s); announcer.setMode(v); ui.soft(); drawVoices(); },
+    }, label)));
+    drawVoices();
     const text = h('div.seg');
     const drawText = () => text.replaceChildren(...TEXT_SIZES.map(([label, v]) => h(`button${s.textSize === v ? '.on' : ''}`, {
       onclick: () => { s.textSize = v; saveSettings(s); applyTextSize(v); ui.soft(); drawText(); },
@@ -417,7 +423,9 @@ export class App {
       h('div.field', null, h('label', null, 'Default watch speed'), speed),
       h('div.field', null, h('label', null, 'Pre-match show'), show),
       h('div.field', null, h('label', null, 'Lobby music'), music),
-      this.career ? h('div.field', null, h('label', null, 'Help'), h('button.btn.small', { onclick: () => { close(); this.tour(); } }, '🧭 Replay the tour')) : null,
+      h('div.field', null, h('label', null, 'Commentary'), voices,
+        h('p.field-note', null, 'Full booth adds a co-host who reacts to big plays and talks in the quiet moments.')),
+      this.career ? h('div.field', null, h('label', null, 'Help'), h('button.btn.small', { onclick: () => { close(); this.tour(); } }, '🗺️ Replay the tour')) : null,
       this.career?.flags.onboarding && this.nextUnlock() ? h('div.field', null, h('label', null, 'Features'),
         h('button.btn.small', {
           onclick: () => {
@@ -438,7 +446,7 @@ export class App {
           this.title();
         },
       }, '🗑️ Delete career save')) : null,
-      h('div.modal-actions', null, h('button.btn.primary', { onclick: () => close() }, 'Done')),
+      h('div.modal-actions', null, h('button.btn.primary', { onclick: () => close() }, '✅ Done')),
     ));
   }
 
@@ -621,8 +629,8 @@ export class App {
         h('h3', null, title),
         h('p', null, text),
         h('div.cb-actions', null,
-          h('button.btn.ghost.small', { onclick: () => { ui.soft(); done(); } }, 'Skip tour'),
-          h('button.btn.primary', { onclick: () => { ui.click(); if (++i >= steps.length) done(); else draw(); } }, i === steps.length - 1 ? "Let's go!" : 'Next →')));
+          h('button.btn.ghost.small', { onclick: () => { ui.soft(); done(); } }, '⏭ Skip tour'),
+          h('button.btn.primary', { onclick: () => { ui.click(); if (++i >= steps.length) done(); else draw(); } }, i === steps.length - 1 ? "🚀 Let's go!" : '➡ Next')));
       place(target());
     };
     window.addEventListener('resize', draw);
@@ -669,12 +677,12 @@ export class App {
         h('ol.stepper', null, ...steps.map(([icon, title, sub, done, fn], i) => h(`li${done ? '.done' : ''}${i === current ? '.now' : ''}`, null,
           h('span.st-num', null, done ? '✓' : String(i + 1)),
           h('div', null, h('b', null, `${icon} ${title}`), h('small', null, sub)),
-          h(`button.btn${i === current ? '.primary' : ''}`, { onclick: () => { ui.click(); fn(); } }, i === steps.length - 1 ? 'Start' : done ? 'Open' : 'Go')))),
+          h(`button.btn${i === current ? '.primary' : ''}`, { onclick: () => { ui.click(); fn(); } }, i === steps.length - 1 ? '▶ Start' : done ? '👀 Open' : '➡ Go')))),
       );
     }
     if (!f) {
       return h('div.hero', null, h('div.kicker', null, 'Playoffs'), h('h2', { style: 'margin:12px 0' }, 'Waiting on other results…'),
-        h('div.cta-row', null, h('button.btn.primary.big', { onclick: () => { this.afterMatchFlow([]); } }, 'Continue')));
+        h('div.cta-row', null, h('button.btn.primary.big', { onclick: () => { this.afterMatchFlow([]); } }, '➡ Continue')));
     }
     const mine = f.home === c.playerTeam ? 0 : 1;
     const teams = [c.teams[f.home], c.teams[f.away]] as const;
@@ -723,7 +731,7 @@ export class App {
         pick('🎮', 'Play as a bender', touch ? 'Needs a mouse and keyboard.' : `Control one bender yourself. The AI plays the other two. Difficulty: ${this.settings.difficulty[0].toUpperCase()}${this.settings.difficulty.slice(1)}.`,
           () => touch ? toast('Playing as a bender needs a mouse & keyboard.', 'info', '🖱️') : this.chooseSeat()),
         pick('⚡', 'Quick sim', 'Skip straight to the result.', () => this.startMatch('sim'))),
-      h('div.modal-actions', null, h('button.btn.ghost', { onclick: () => explain('rounds') }, '❓ How a match is won'), h('button.btn.ghost', { onclick: () => close() }, 'Back'))));
+      h('div.modal-actions', null, h('button.btn.ghost', { onclick: () => explain('rounds') }, '🎯 How a match is won'), h('button.btn.ghost', { onclick: () => close() }, '↩ Back'))));
   }
 
   /** The opponent's skill as a name (Pushover … Master), from their starting three. */
@@ -762,7 +770,7 @@ export class App {
     const l = lineupOf(this.c, this.me);
     const syn = synergiesOf(l.map((b) => b.element));
     return h('div.panel', null,
-      h('h3', null, 'Starting three', h('span.right', null, h('button.btn.small.ghost', { onclick: () => this.go('roster') }, 'Edit lineup →'))),
+      h('h3', null, 'Starting three', h('span.right', null, h('button.btn.small.ghost', { onclick: () => this.go('roster') }, '✍️ Edit lineup'))),
       h('div.lineup-strip', null, ...l.map((b) => this.mini(b, () => this.benderModal(b)))),
       this.unlocked('drama') ? bondMeter(this.c) : null,
       this.unlocked('drama') ? this.chemChips(l, syn) : null,
@@ -804,7 +812,7 @@ export class App {
     const row = ([i, t, s, fn]: typeof items[number]) => h('div.todo', { onclick: () => { ui.click(); fn(); } },
       h('span.ti', null, i), h('div', null, h('div.tt', null, t), h('div.ts', null, s)), h('span.go', null, '→'));
     const list = h('div.stack', { style: 'gap:8px' }, ...items.slice(0, 3).map(row));
-    const more = items.length > 3 ? h('button.btn.small.ghost', { onclick: () => { list.append(...items.slice(3).map(row)); more!.remove(); } }, `More (${items.length - 3})`) : null;
+    const more = items.length > 3 ? h('button.btn.small.ghost', { onclick: () => { list.append(...items.slice(3).map(row)); more!.remove(); } }, `➕ More (${items.length - 3})`) : null;
     return h('div.panel', null, h('h3', null, '📌 Before the match'),
       items.length ? h('div', null, list, more) : h('div', { style: 'color:var(--muted);font-size:calc(17px * var(--ts, 1))' }, 'All caught up. Go win a match! 🎉'));
   }
@@ -980,7 +988,7 @@ export class App {
         const m = abilityById(b.element, movesOf(b)[slot]);
         return m ? h('div.bm-move', null, h('span', null, slot === 'ultimate' ? 'Ultimate' : slot[0].toUpperCase() + slot.slice(1)), h('b', null, m.name), h('p', null, m.blurb)) : null;
       })),
-      idx >= 0 ? h('button.btn.small.primary', { style: 'margin-top:10px', onclick: () => { close(); this.selectedTrainee = b.id; this.go('moves'); } }, '🌀 Learn new moves →') : null);
+      idx >= 0 ? h('button.btn.small.primary', { style: 'margin-top:10px', onclick: () => { close(); this.selectedTrainee = b.id; this.go('moves'); } }, '🌀 Learn new moves') : null);
     const traitsTab = () => h('div', null, h('div.sublabel', null, 'TRAITS', info('traits')), this.traitPanel(b, idx >= 0, () => close()), this.comboHints(b));
     const content = h('div.bm-content');
     const tabBar = h('div.dojo-tabs.bm-tabs');
@@ -1071,7 +1079,7 @@ export class App {
             h(`span.st-rt.${tierOf(l.rating)}`, null, l.rating.toFixed(1), l.mvp ? ' ⭐' : ''),
             h('span', null, String(l.damage)), h('span', null, String(l.knockouts)), h('span', null, String(l.pushes)), h('span', null, String(l.parries)))))
           : h('div', { style: 'color:var(--muted);font-size:calc(17px * var(--ts, 1))' }, k.matches ? 'Match-by-match tracking starts from their next match.' : 'No matches yet. Put them in the lineup!')),
-      h('div.modal-actions', null, h('button.btn', { onclick: () => close() }, 'Close')));
+      h('div.modal-actions', null, h('button.btn', { onclick: () => close() }, '✖ Close')));
     const close = modal(body, { wide: true });
   }
 
@@ -1146,8 +1154,8 @@ export class App {
       h('div.field', null, h('label', null, 'Full name'), name),
       h('div.field', null, h('label', null, 'Nickname'), nick),
       h('div.modal-actions', null,
-        h('button.btn.ghost', { onclick: back }, 'Cancel'),
-        h('button.btn.primary', { onclick: save }, 'Save'))));
+        h('button.btn.ghost', { onclick: back }, '↩ Cancel'),
+        h('button.btn.primary', { onclick: save }, '✅ Save'))));
     for (const el of [name, nick]) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
     setTimeout(() => name.select(), 50);
   }
@@ -1195,7 +1203,7 @@ export class App {
       h('div.ps-head', null, h('span', null, br.icon), h('b', null, `${br.name} branch`)),
       h('div.ps-nodes', null, ...nodes.map((n) => h(`span.ps-node.${nodeState(c, n.id)}`, { title: `${n.name}: ${n.desc}` }, n.icon))),
       next ? h('div.ps-next', null, h('small', null, 'Next'), h('b', null, `${next.icon} ${next.name}`), h('span', null, next.desc)) : h('div.ps-next', null, h('b', null, 'Branch mastered! 🏅')),
-      next ? h(`button.btn.small${sp >= next.cost ? '.primary' : ''}`, { disabled: sp < next.cost, onclick: () => this.buyNode(next.id) }, `Unlock · ${next.cost} ✦`) : null);
+      next ? h(`button.btn.small${sp >= next.cost ? '.primary' : ''}`, { disabled: sp < next.cost, onclick: () => this.buyNode(next.id) }, `🔒 Unlock · ${next.cost} ✦`) : null);
   }
 
   private treeView(): HTMLElement {
@@ -1230,7 +1238,7 @@ export class App {
         h('div.tb-track', null,
           h('i.tb-line'), h('i.tb-fill'),
           ...nodes.map((n, i) => node(n.id, i))),
-        h('button.btn.small.ghost.tb-go', { onclick: () => this.go(b === 'mind' ? 'tactics' : b === 'body' ? 'train' : 'moves') }, `Go to ${br.tab} →`));
+        h('button.btn.small.ghost.tb-go', { onclick: () => this.go(b === 'mind' ? 'tactics' : b === 'body' ? 'train' : 'moves') }, `➡ ${br.tab}`));
     };
     return h('div.screen.tree-screen', null,
       h('div.tree-core', null,
@@ -1269,7 +1277,7 @@ export class App {
       h(`div.tx-verdict.${edge > 0 ? 'good' : edge < 0 ? 'bad' : 'even'}`, null,
         edge > 0 ? '✓ You counter them' : edge < 0 ? '✗ They counter you' : counters.length ? 'Even matchup' : 'No counter exists'),
       edge <= 0 && counters.length ? h('button.btn.small.primary', { onclick: () => pickPlaybook(counters[0]) }, `Use ${PLAYBOOKS[counters[0]].icon} ${PLAYBOOKS[counters[0]].name}`) : null,
-      h('button.btn.small.ghost', { onclick: () => this.clubProfile(opp) }, 'Scout →')) : null;
+      h('button.btn.small.ghost', { onclick: () => this.clubProfile(opp) }, '🔍 Scout them')) : null;
 
     // Step 1: the playbook.
     const pb = PLAYBOOKS[plan.playbook];
@@ -1378,8 +1386,8 @@ export class App {
         const afford = c.trainingPoints >= cost.points && c.money >= cost.money;
         const count = m.spread?.count ?? 1;
         const action = on ? h('span.mv-on', null, '✓ Equipped')
-          : has ? h('button.btn.small', { onclick: () => { equipMove(c, bender.id, slot, id); ui.good(); toast(`${display(bender)} will bring ${m.name}.`, 'good', '🌀'); this.commit(); } }, 'Equip')
-          : h(`button.btn.small.primary${afford ? '' : '.dim'}`, { onclick: () => this.learnMoveFlow(bender, slot, m) }, `Learn · ${cost.points} 💎 · ${cost.money}`);
+          : has ? h('button.btn.small', { onclick: () => { equipMove(c, bender.id, slot, id); ui.good(); toast(`${display(bender)} will bring ${m.name}.`, 'good', '🌀'); this.commit(); } }, '🎒 Equip')
+          : h(`button.btn.small.primary${afford ? '' : '.dim'}`, { onclick: () => this.learnMoveFlow(bender, slot, m) }, `📖 Learn · ${cost.points} 💎 · ${cost.money}`);
         return h(`div.mv-card.${bender.element}${on ? '.on' : ''}${has ? '' : '.locked'}`, null,
           h('div.mv-top', null, h('b.mv-name', null, m.name), has ? null : h('span.mv-lock', null, '🔒')),
           h('div.mv-blurb', null, m.blurb),
@@ -1409,7 +1417,7 @@ export class App {
       h('div.mv-kicker', null, 'NEW TECHNIQUE'),
       h('h2', null, m.name),
       h('div', { style: 'color:var(--muted);max-width:340px;margin:0 auto 14px' }, `${display(b)} learned it and will bring it to the next match. ${m.blurb}`),
-      h('div.modal-actions', { style: 'justify-content:center' }, h('button.btn.primary', { onclick: () => close() }, "Let's go")),
+      h('div.modal-actions', { style: 'justify-content:center' }, h('button.btn.primary', { onclick: () => close() }, "🚀 Let's go")),
     ), { onClose: () => this.render() });
   }
 
@@ -1501,7 +1509,7 @@ export class App {
       h('div', { style: 'color:var(--muted);margin-top:8px' }, `Fatigue ${res.fatigue > 0 ? '+' : ''}${res.fatigue} → ${b.fatigue}`),
       res.injury ? h('div', { style: 'color:var(--bad);font-weight:800;margin-top:8px' }, `🤕 Overdid it! Injured for ${res.injury} week(s).`) : null,
       h('div.modal-actions', { style: 'justify-content:center' },
-        c.trainingPoints > 0 && !res.injury && drill !== 'rest' ? h('button.btn', { onclick: () => { close(); void this.runDrill(drill); } }, `Again (${c.trainingPoints} 💎 left)`) : null,
+        c.trainingPoints > 0 && !res.injury && drill !== 'rest' ? h('button.btn', { onclick: () => { close(); void this.runDrill(drill); } }, `🔁 Again (${c.trainingPoints} 💎 left)`) : null,
         h('button.btn.primary', { onclick: () => close() }, 'Nice')),
     ), { onClose: () => this.render() });
     if (after > before) confetti(40);
@@ -1701,7 +1709,7 @@ export class App {
         h(`button.btn.small${!max && c.money >= cost ? '.primary' : ''}`, {
           disabled: max || c.money < cost,
           onclick: () => { if (buyUpgrade(c, fid)) { ui.level(); confetti(50); toast(`${f.name} is now level ${lvl(c, fid)}!`, 'good', f.icon); this.commit(); } },
-        }, max ? 'MAXED' : `${fmt(cost)} 💰`));
+        }, max ? '🏅 MAXED' : `⬆ ${fmt(cost)} 💰`));
     };
     const net = Object.values(c.lastLedger ?? {}).reduce((t, v) => t + v, 0);
     const tile = (icon: string, big: string, label: string, sub: HTMLElement | string | null = null, cls = '') =>
@@ -1735,7 +1743,7 @@ export class App {
         offers.length ? h('div.stack', { style: 'gap:10px' }, ...offers.map((o) => h('div.sponsor', null,
           h('div.logo', null, pick(['🥬', '🍵', '🍜', '🌶️', '🐟', '🏮', '🐢', '🦆'])),
           h('div', null, h('div.sn', null, o.name), h('div.sg', null, o.goal)),
-          h('div', null, h('div.sr', null, `💰 ${o.reward}`), h('button.btn.small.good', { onclick: () => { takeSponsor(c, o); ui.fanfare(); toast(`${o.name} signed on!`, 'good', '🤝'); this.commit(); } }, 'Sign')))))
+          h('div', null, h('div.sr', null, `💰 ${o.reward}`), h('button.btn.small.good', { onclick: () => { takeSponsor(c, o); ui.fanfare(); toast(`${o.name} signed on!`, 'good', '🤝'); this.commit(); } }, '✍️ Sign')))))
           : h('div.club-note', null, c.sponsors.length >= slots ? `All ${slots} slots are full. Finish a deal to sign another.` : 'No offers this week. Check back after the next match.')) : null,
       tab === 'money' ? h('div.grid.g2', null,
         h('div.panel', null, h('h3', null, 'Every week'),
@@ -1791,7 +1799,7 @@ export class App {
           h('div.ms', null, `${ELEMENT_ICON[b.element]} ${ELEMENT_NAME[b.element]} · ${b.age}y · ${traitLine(b)}`),
           this.traitChips(b)),
         h('div.mo', null, String(benderOvr(b)))))),
-      h('div.modal-actions', null, h('button.btn', { onclick: () => close() }, 'Close'))), { wide: true });
+      h('div.modal-actions', null, h('button.btn', { onclick: () => close() }, '✖ Close'))), { wide: true });
   }
 
   // --------------------------------------------------------------- news --

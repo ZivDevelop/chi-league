@@ -13,6 +13,7 @@ import { ABILITY_SLOTS, SLOT_KEYS, abilityOf, activeAbilityOf, getKit } from '@/
 import { aimConvergence } from '@/render/camera';
 import { Director } from './director';
 import { announcer, benderClip, teamClip, type Clip } from '@/audio/announcer';
+import { Commentary } from '@/audio/commentary';
 import { FighterView } from '@/render/fighter-view';
 import { clearActions } from '@/sim/input-buffer';
 import { TICK_DT, TICK_RATE, ticks, type Fighter, type SimEvent, type WorldState } from '@/sim/types';
@@ -185,7 +186,6 @@ export class MatchView implements FrameOwner {
   private readonly director: Director;
   private shotLabel = '';
   private calledTen = -1;
-  private lastFiller = 0;
   /** Which teams have dropped a round, for the comeback call. */
   private lostRound = [false, false];
   /** Last Stands already called. */
@@ -227,11 +227,12 @@ export class MatchView implements FrameOwner {
   /** Hype the star when they do something big; a few times a match, never back to back. */
   private hypeStar(seat: number | undefined, pri: number): boolean {
     if (seat === undefined || seat !== this.starSeat || this.starCalls >= 4 || Math.random() > 0.6) return false;
-    announcer.say([...this.elVo(seat), this.oneOf(...(this.starCalls ? ['star_hot', 'star_show', 'star_again', 'star_class'] : ['star_class', 'star_show']))], pri);
+    this.vo.star(seat, !this.starCalls, pri);
     this.starCalls++;
     return true;
   }
-  private oneOf<T>(...xs: T[]): T { return xs[Math.floor(Math.random() * xs.length)]; }
+  /** The booth: what gets said about each moment. */
+  private readonly vo: Commentary;
 
   constructor(private readonly engine: Engine, private readonly opts: MatchViewOptions) {
     this.match = opts.match;
@@ -244,6 +245,8 @@ export class MatchView implements FrameOwner {
     if (import.meta.env.DEV) (window as unknown as { chiView: unknown }).chiView = this;
     this.camMode = 'director';
     this.director = new Director(this.world, opts.mine);
+    this.vo = new Commentary({ world: this.world, mine: opts.mine, tier: opts.tier ?? 0, teamVo: (s) => this.teamVo(s), elVo: (i) => this.elVo(i), human: this.humanSeat });
+    announcer.onSpeaking = (on) => engine.sfx.duck(on);
 
     this.views = this.world.fighters.map((f, i) => this.makeView(i, f));
     this.previous = this.world.fighters.map((f) => ({ x: f.pos.x, z: f.pos.z }));
@@ -618,11 +621,7 @@ export class MatchView implements FrameOwner {
     const list = this.match.praise;
     while (this.seenPraise < list.length) {
       const p = list[this.seenPraise++];
-      const clip = p.kind === 'triple' ? this.oneOf('unstoppable', 'one_man_army')
-        : p.kind === 'double' ? this.oneOf('amazing', 'rampage')
-        : p.kind === 'amazing' ? this.oneOf('amazing', 'game_of_life')
-        : this.oneOf('cooking', 'amazing');
-      announcer.say([...this.elVo(p.seat), clip], 3);
+      this.vo.hot(p.seat, p.kind as 'triple' | 'double' | 'amazing' | 'cooking');
       const ours = (this.world.fighters[p.seat].team ?? 0) === this.opts.mine;
       const who = short(this.match.benders[p.seat]).toUpperCase();
       const box = this.match.box[p.seat];
@@ -656,7 +655,7 @@ export class MatchView implements FrameOwner {
         if (!s.need) continue;
         // Each knockout inside the stand gets a bigger call than the last.
         this.banner(s.need === 1 ? 'ONE LEFT!' : s.need === 2 ? 'TWO TO GO!' : `${s.need} TO GO`, tone, `${who} · +${LAST_STAND.perKo}s on the surge`);
-        announcer.say([s.need === 1 ? this.oneOf<Clip>('oh_my', 'damn') : this.oneOf<Clip>('what_a_play', 'wtf')], 3);
+        this.vo.standKo(s.need);
         this.engine.stage.cheer(1 + (3 - s.need) * 0.3);
         this.engine.sfx.standSurge();
         if (!this.opts.net) this.slowMo(elapsed, 0.5, 0.4);
@@ -664,13 +663,14 @@ export class MatchView implements FrameOwner {
       }
       if (s.kind === 'spent') {
         this.banner(mine ? 'SURGE SPENT' : `${who} IS SPENT`, ours ? 'bad' : 'good', mine ? 'Slower and softer now · hang on' : ours ? 'Hang on!' : 'Go get them!');
+        this.vo.surgeSpent();
         continue;
       }
       // The moment: the crowd rises, the clock slows, the cameras find the bender.
       this.banner(s.level === 2 ? 'LAST STAND' : `${who}: LAST STAND`, tone,
         mine ? `${LAST_STAND.burst}s surge · every knockout buys more · ${goal}` : `${who} · 1 vs ${s.level + 1} · ${goal}`);
       this.engine.sfx.standSurge();
-      announcer.say([...this.elVo(s.seat), 'last_stand'], s.level === 2 ? 4 : 3);
+      this.vo.lastStand(s.seat, s.level);
       this.engine.stage.cheer(s.level === 2 ? 1.4 : 1.1);
       this.hud.classList.remove('stand-flash');
       void this.hud.offsetWidth;
@@ -801,7 +801,7 @@ export class MatchView implements FrameOwner {
       this.preshowEl = null;
       this.els.letterbox.classList.remove('on');
       this.setFov(48);
-      announcer.stop();
+      announcer.stop(true);
       announcer.say(['pre_zones'], 3);
       this.engine.stage.cheer(1);
       this.countdown();
@@ -1171,7 +1171,7 @@ export class MatchView implements FrameOwner {
         h('button.btn.ghost', { onclick: () => { this.closeModal?.(); } }, 'Cancel'),
         h('button.btn.primary', { onclick: () => {
           const line = this.match.timeout(mine, tactics, talk);
-          if (line) announcer.say(['timeout', this.teamVo(mine)], 2);
+          if (line) this.vo.timeout(mine);
           if (line) toast(line, talk === 'joke' ? 'info' : 'good', PEP_TALKS[talk].icon);
           ui.good();
           this.buildControls();
@@ -1212,7 +1212,7 @@ export class MatchView implements FrameOwner {
           this.previous[outSeat] = { x: f.pos.x, z: f.pos.z };
           this.buildRows();
           ui.good();
-          announcer.say(['sub', this.teamVo(this.opts.mine)], 2);
+          this.vo.substitution(this.opts.mine);
           toast(`${short(b)} is coming in!`, 'good', '🔁');
           this.closeModal?.();
         }
@@ -1638,22 +1638,6 @@ export class MatchView implements FrameOwner {
     this.camLook.set(0, 0.8, 0);
   }
 
-  /**
-   * Dead air in a tight round: when the voice has been quiet a while, both
-   * sides have the same number standing and similar health, fill it.
-   */
-  private closeBattleFiller(): void {
-    const now = performance.now() / 1000;
-    if (now - this.lastFiller < 10 || announcer.idleFor() < 4.5) return;
-    const side = (t: number) => this.world.fighters.filter((f) => (f.team ?? 0) === t && f.state !== 'down');
-    const a = side(0); const b = side(1);
-    if (!a.length || a.length !== b.length) return;
-    const hp = (fs: typeof a) => fs.reduce((s, f) => s + f.hp, 0) / (fs.length * FIGHTER.maxHp);
-    if (Math.abs(hp(a) - hp(b)) > 0.18) return;
-    this.lastFiller = now;
-    announcer.say([this.oneOf('close1', 'close2', 'close3', 'close4', 'close5', 'close6')], 1);
-  }
-
   private updateHud(): void {
     const w = this.world;
     const r = w.round;
@@ -1663,8 +1647,9 @@ export class MatchView implements FrameOwner {
     this.els.clock.classList.toggle('low', r.phase === 'fight' && secs <= 10 && !ot);
     this.els.clock.classList.toggle('ot', ot);
     if (!ot) this.hud.classList.remove('overtime');
-    if (r.phase === 'fight' && secs === 10 && this.calledTen !== r.number) { this.calledTen = r.number; announcer.say(['ten'], 2); }
-    if (r.phase === 'fight' && secs > 12 && !this.paused) this.closeBattleFiller();
+    if (r.phase === 'fight' && secs === 10 && this.calledTen !== r.number) { this.calledTen = r.number; this.vo.tenSeconds(); }
+    // Knockdowns no event reports, and the booth filling dead air.
+    if (!this.paused) this.vo.tick(r.phase === 'fight', secs);
     this.els.round.textContent = r.phase === 'matchOver' ? 'FULL TIME' : ot ? 'SUDDEN DEATH' : this.hud.classList.contains('final-round') ? 'FINAL ROUND' : `ROUND ${r.number}${r.modifier ? ` · ${MODIFIERS[r.modifier].name.toUpperCase()}` : ''}`;
     const wins = r.teamWins ?? [0, 0];
     const pip = (n: number) => [0, 1, 2].map((k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
@@ -1767,7 +1752,7 @@ export class MatchView implements FrameOwner {
             stage.cheer(0.6);
             const foe = nearestEnemy(w, w.fighters[e.fighter]);
             this.director.cue('ultimate', e.fighter, foe ? w.fighters.indexOf(foe) : e.fighter, elapsed);
-            announcer.say([...this.elVo(e.fighter), 'ult'], 2);
+            this.vo.ultCast(e.fighter);
             // The wind-up plays at half speed on the broadcast; the player keeps full control.
             if (this.broadcasting) this.slowMo(elapsed, 1, 0.5);
           }
@@ -1789,12 +1774,8 @@ export class MatchView implements FrameOwner {
           this.director.focus(e.target);
           if (e.weight > 0.72 && human === undefined) this.director.cue('impact', e.target, e.by ?? e.target, elapsed);
           if (e.weight > 0.6) stage.cheer(e.weight * 0.4);
-          // Only the monster hits get a call, and as chatter: it never delays a ring-out.
-          if (e.weight > 0.75 && this.hypeStar(e.by, 1)) { /* the star got the call */ }
-          else if (e.weight > 0.85 && e.by !== undefined && Math.random() < 0.6) {
-            const r = Math.random();
-            announcer.say(r < 0.45 ? [...this.elVo(e.by), this.oneOf('hit_big', 'hit_big2', 'hit_combo')] : [this.oneOf('ouch', 'oh_my', 'damn', 'wtf', 'unbelievable')], 1);
-          }
+          // Big hits get a call as chatter (it never delays a ring-out); the star's get the star call.
+          this.vo.hit(e.by, e.weight, e.weight > 0.75 && this.hypeStar(e.by, 1));
           const mineHit = e.by === human && human !== undefined;
           this.floater(e.pos.x, e.pos.z, 2, String(Math.round(e.damage)), mineHit ? 'mine' : '', 16 + e.weight * 16);
           if (e.target === human) { this.els.hurt.classList.add('on'); setTimeout(() => this.els.hurt.classList.remove('on'), 120); }
@@ -1807,11 +1788,14 @@ export class MatchView implements FrameOwner {
         }
         case 'block':
           sfx.block(); kick(0.02);
-          if (Math.random() < 0.12) announcer.say(['block'], 1);
+          this.vo.block();
+          break;
+        case 'miss':
+          if (e.ability === abilityOf(w.fighters[e.fighter], 'ultimate').id) this.vo.ultMissed(e.fighter);
           break;
         case 'deflect': case 'parry':
           sfx.parry(); kick(0.04);
-          announcer.say(['parry'], 1);
+          this.vo.parry();
           this.floater(e.pos.x, e.pos.z, 2.4, 'PARRY!', 'mine', 20);
           break;
         case 'clash': sfx.clash(); kick(0.08); break;
@@ -1847,7 +1831,7 @@ export class MatchView implements FrameOwner {
           this.views[e.fighter].snapTo(f.pos.x, f.pos.z);
           const ours = (f.team ?? 0) === mine;
           this.banner('BACK IN IT!', ours ? 'good' : 'bad', `${short(this.match.benders[e.by]).toUpperCase()} drags ${short(this.match.benders[e.fighter]).toUpperCase()} back onto the deck`);
-          announcer.say(['back_in_it'], 4);
+          this.vo.backInIt();
           stage.cheer(1.4);
           this.engine.sfx.standSurge();
           this.floater(f.pos.x, f.pos.z, 3, 'BACK IN IT', ours ? 'mine' : '', 22);
@@ -1856,7 +1840,7 @@ export class MatchView implements FrameOwner {
         case 'zonePush': {
           const f = w.fighters[e.fighter];
           this.floater(f.pos.x, f.pos.z, 3, `ZONE ${e.zone}`, (f.team ?? 0) !== mine ? 'mine' : '', 18);
-          if (e.zone >= 3 && Math.random() < 0.35) announcer.say([...this.elVo(e.fighter), 'push_z3'], 1);
+          this.vo.zonePush(e.fighter, e.zone);
           ui.whoosh();
           break;
         }
@@ -1864,18 +1848,13 @@ export class MatchView implements FrameOwner {
           sfx.fall();
           this.callRingOut(e.fighter, elapsed);
           // Called the instant they go over the edge, not a second later at the splash.
-          const battered = w.fighters[e.fighter].hp < FIGHTER.maxHp * 0.35;
-          const call: Clip[] = battered
-            ? [...this.elVo(e.fighter), this.oneOf('sent_flying', 'sent_flying2', 'sent_flying3')]
-            : [...this.elVo(e.fighter), this.oneOf('out', 'out', 'out2', 'out3')];
-          if (battered && Math.random() < 0.4) call.unshift(this.oneOf('holy', 'oh_my'));
-          announcer.say(call, 3);
+          this.vo.fall(e.fighter);
           break;
         }
         case 'overtime': {
           // The bell, and nobody can split them: sudden death.
           this.banner('SUDDEN DEATH', 'good', 'Next team to take ground wins the round');
-          announcer.say([this.oneOf('oh_my', 'holy'), 'close5'], 4);
+          this.vo.overtime();
           stage.cheer(1.5);
           sfx.standSurge();
           kick(0.2);
@@ -1896,12 +1875,13 @@ export class MatchView implements FrameOwner {
             kick(0.25);
             this.calledOut.delete(e.fighter);
             this.banner(`${CLUTCH_NAME[e.element] ?? 'EDGE SAVE'}!`.toUpperCase(), ours ? 'good' : 'bad', `${who} refuses to go in the water`);
-            announcer.say([...this.elVo(e.fighter), this.oneOf('save', 'save2', 'save3')], 5);
+            this.vo.clutch(e.fighter);
             this.engine.stage.cheer(1.4);
             if (this.broadcasting) this.slowMo(elapsed, 0.9, 0.4);
           } else {
             sfx.land(9);
             kick(0.12);
+            this.vo.clutchLanded(e.fighter);
             this.floater(f.pos.x, f.pos.z, 3, 'SAVED!', ours ? '' : 'mine', 24);
           }
           break;
@@ -1910,20 +1890,8 @@ export class MatchView implements FrameOwner {
           sfx.ringOut();
           sfx.crowd('roar', 1.3);
           stage.cheer(1.8);
-          {
-            // The splash: now say what it means. The numbers, from the side that is short.
-            const alive = (t: number) => w.fighters.filter((f) => (f.team ?? 0) === t && f.state !== 'down' && !f.falling).length;
-            const team = w.fighters[e.fighter].team ?? 0;
-            const a = alive(team), b = alive(1 - team);
-            const [lo, hi] = a <= b ? [a, b] : [b, a];
-            if (lo > 0) {
-              const call: Clip[] = [`sit_${lo}v${hi}`];
-              const last = human !== undefined && w.fighters[human].state !== 'down' && alive(w.fighters[human].team ?? 0) === 1;
-              if (last && lo === 1) call.push('all_on_you');
-              else if ((this.opts.tier ?? 0) === 0 && Math.random() < 0.15) call.push('cabbage');
-              announcer.say(call, 4);
-            }
-          }
+          // The splash: now say what it means. The numbers, from the side that is short.
+          this.vo.ringOut(e.fighter);
           const b = this.match.benders[e.fighter];
           const theirs = (w.fighters[e.fighter].team ?? 0) !== mine;
           this.banner(`${short(b).toUpperCase()} IS OUT!`, theirs ? 'good' : 'bad');
@@ -1934,15 +1902,14 @@ export class MatchView implements FrameOwner {
           sfx.roundStart();
           this.tape.length = 0;
           for (const v of this.views) v.celebrate('');
-          if (e.number === 1) { this.starSeat = this.findStar(); if (this.starSeat >= 0) setTimeout(() => { if (!this.disposed) announcer.say(['star_watch', ...this.elVo(this.starSeat)], 1); }, 4500); }
+          if (e.number === 1) { this.starSeat = this.findStar(); if (this.starSeat >= 0) setTimeout(() => { if (!this.disposed) this.vo.starWatch(this.starSeat); }, 4500); }
           this.calledOut.clear();
+          this.vo.roundStart(e.number, w.round.teamWins ?? [0, 0], LEAGUE_MATCH.roundsToWin, e.clash, e.duel);
           if (e.clash || e.duel) {
-            announcer.say(e.clash ? ['clash', `el_${e.clash}`, 'ready', 'bend'] : ['r5', 'ready', 'bend'], 3);
             this.finalRound(e.clash ?? undefined, elapsed, kick);
             break;
           }
           this.director.cue('intro', 0, 3, elapsed);
-          announcer.say([`r${Math.min(5, e.number)}`, 'ready', 'bend'], 3);
           this.banner(`Round ${e.number}`, '', this.roundSubtitle());
           {
             // A round condition gets its own beat before the fight, so nobody
@@ -1970,11 +1937,10 @@ export class MatchView implements FrameOwner {
             // Winners still standing get a beat: the star nods, the rest fold their arms.
             for (const { i } of winners) this.views[i]?.celebrate(i === star ? 'Yes' : 'Idle_FoldArms_Loop');
             const wins = w.round.teamWins ?? [0, 0];
-            if (hero >= 0) { /* the clutch call has the mic */ } else if (e.winner === null) announcer.say(['draw'], 3);
-            else if (wins[e.winner] < 3) {
+            if (hero < 0) {
               // Levelling the series after dropping round one is a comeback call.
-              const levelled = this.lostRound[e.winner] && wins[e.winner] === wins[1 - e.winner];
-              announcer.say(levelled ? [this.oneOf('damn', 'holy'), this.teamVo(e.winner), 'back_in_it'] : [this.teamVo(e.winner), 'take_round'], 3);
+              const levelled = e.winner !== null && this.lostRound[e.winner] && wins[e.winner] === wins[1 - e.winner];
+              this.vo.roundEnd(e.winner, wins, LEAGUE_MATCH.roundsToWin, levelled, winners.length, winners.length === 1);
             }
             if (e.winner !== null) this.lostRound[1 - e.winner] = true;
           }
@@ -1993,7 +1959,7 @@ export class MatchView implements FrameOwner {
           const rival = 1 - mine;
           if (e.winner === mine && this.match.timeoutsLeft[rival] > 0 && !this.opts.net && Math.random() < 0.55) {
             const talks: PepTalk[] = ['fire', 'calm', 'joke'];
-            if (this.match.timeout(rival, this.opts.teams[rival].tactics, talks[Math.floor(Math.random() * 3)])) announcer.say(['timeout', this.teamVo(rival)], 2);
+            if (this.match.timeout(rival, this.opts.teams[rival].tactics, talks[Math.floor(Math.random() * 3)])) this.vo.timeout(rival);
           }
           break;
         }
@@ -2001,9 +1967,9 @@ export class MatchView implements FrameOwner {
           const won = e.winner === mine;
           if (won) sfx.victory(); else sfx.ko();
           if (e.winner !== null) {
-            announcer.say(this.lostRound[e.winner]
-              ? ['comeback', this.teamVo(e.winner), 'win_match', 'crowd']
-              : ['full_time', this.teamVo(e.winner), 'win_match', this.oneOf('crowd', 'what_a_play')], 3);
+            // An upset: the winners' benders rated clearly below the losers'.
+            const ovr = (t: number) => { const s = this.match.benders.filter((_, i) => (w.fighters[i]?.team ?? 0) === t).map((b) => benderOvr(b)); return s.reduce((a, b) => a + b, 0) / Math.max(1, s.length); };
+            this.vo.matchEnd(e.winner, r(w), this.lostRound[e.winner], ovr(e.winner) < ovr(1 - e.winner) - 4);
           }
           this.duelRing?.sink();
           w.fighters.forEach((f, i) => {
@@ -2087,7 +2053,7 @@ export class MatchView implements FrameOwner {
     const ours = (f.team ?? 0) === this.opts.mine;
     const who = short(this.match.benders[hero]).toUpperCase();
     this.banner(level === 2 ? 'ONE-MAN ARMY' : 'CLUTCH!', ours ? 'good' : 'bad', `${who} wins it alone · 1 vs ${level + 1}`);
-    announcer.say([this.oneOf<Clip>('holy', 'unbelievable'), ...this.elVo(hero), level === 2 ? 'one_man_army' : 'game_of_life', 'crowd'], 5);
+    this.vo.clutchHero(hero, level);
     this.engine.stage.cheer(level === 2 ? 2 : 1.6);
     this.engine.sfx.standSurge();
     this.hud.classList.remove('clutch-flash'); void this.hud.offsetWidth; this.hud.classList.add('clutch-flash');
@@ -2207,6 +2173,8 @@ export class MatchView implements FrameOwner {
     this.deck.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
     this.hud.remove();
     this.engine.stopAudio();
+    announcer.onSpeaking = null;
+    this.engine.sfx.duck(false);
     window.setTimeout(() => announcer.dispose(), 2200);
     this.engine.camera.camera.fov = 62;
     this.engine.camera.camera.updateProjectionMatrix();

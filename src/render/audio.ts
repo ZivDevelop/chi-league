@@ -8,8 +8,8 @@ const STEP_MIN_SPEED = 0.6;
 const STEP_MAX_VOICES = 6;
 
 /** Concurrent voices per kind. Over the cap, a new voice steals the least important old one. */
-const SYNTH_CAP = 14;
-const SAMPLE_CAP = 10;
+const SYNTH_CAP = 9;
+const SAMPLE_CAP = 6;
 
 /** Distance attenuation: full level inside REF metres, then an inverse rolloff. */
 const DIST_REF = 6;
@@ -95,10 +95,13 @@ export class Sfx {
 
   private readonly ctx: AudioContext;
   private readonly master: GainNode;
+  private readonly duckBus: GainNode;
   get volume(): number { return this.master.gain.value; }
   private readonly dry: GainNode;
   private readonly send: GainNode;
   private readonly noise: AudioBuffer;
+  /** The music bed's own fader, dipped while the booth is talking. */
+  private readonly bed: GainNode;
 
   /** Sustained flame-jet voice, non-null only while the stream is firing. */
   private jetVoice: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
@@ -121,23 +124,33 @@ export class Sfx {
     limiter.release.value = 0.18;
     limiter.connect(this.ctx.destination);
 
+    // Everything dips together while the booth is talking (see duck()).
+    this.duckBus = this.ctx.createGain();
+    this.duckBus.connect(limiter);
     this.master = this.ctx.createGain();
     this.master.gain.value = volume;
-    this.master.connect(limiter);
+    this.master.connect(this.duckBus);
 
     this.dry = this.ctx.createGain();
-    this.dry.gain.value = 1;
+    this.dry.gain.value = 0.85;
     this.dry.connect(this.master);
 
     const convolver = this.ctx.createConvolver();
     convolver.buffer = this.makeImpulse(0.8, 3.2);
     const wet = this.ctx.createGain();
-    wet.gain.value = 0.13;
+    wet.gain.value = 0.08;
     convolver.connect(wet).connect(this.master);
 
     this.send = this.ctx.createGain();
     this.send.gain.value = 0.2;
     this.send.connect(convolver);
+
+    // The music bed runs through its own fader so it can sit under the announcer.
+    this.bed = this.ctx.createGain();
+    this.bed.connect(this.dry);
+    const bedTap = this.ctx.createGain();
+    bedTap.gain.value = 0.5;
+    this.bed.connect(bedTap).connect(this.send);
 
     this.noise = this.makeNoise();
     void this.loadBanks();
@@ -470,19 +483,20 @@ export class Sfx {
     if (Math.random() > chance) return;
     const v = (['a', 'b', 'c'] as const)[((Math.floor(voice) % 3) + 3) % 3];
     const bank = `${hurt ? 'hurt' : 'grunt'}_${v}` as Bank;
-    this.withPri(Pri.Move, () => { this.playAny([bank, hurt ? 'hurt_a' : 'grunt_a'], { gain: 0.42, spread: 0.08, send: 0.2 }); });
+    this.withPri(Pri.Move, () => { this.playAny([bank, hurt ? 'hurt_a' : 'grunt_a'], { gain: 0.3, spread: 0.08, send: 0.15 }); });
   }
 
   /** Crowd reaction: a gasp at a big moment, a swell as tension builds, a roar on a payoff. */
   crowd(kind: 'gasp' | 'swell' | 'roar', strength = 1): void {
-    if (this.gate("crowd", 700)) return;
+    // One reaction at a time, with room to breathe between them.
+    if (this.gate("crowd", 3000)) return;
     const g = Math.max(0.2, Math.min(strength, 1.5));
     const saved = this.emitter;
     // The crowd surrounds the arena; it never comes from one point.
     this.emitter = null;
     this.spatial = null;
     this.withPri(Pri.Big, () => {
-      this.play(`crowd_${kind}` as Bank, { gain: 0.32 * g, spread: 0.1, send: 0.6, length: kind === 'roar' ? 4.5 : kind === 'swell' ? 3.5 : 2.2 });
+      this.play(`crowd_${kind}` as Bank, { gain: 0.2 * g, spread: 0.1, send: 0.4, length: kind === 'roar' ? 3 : kind === 'swell' ? 2.4 : 1.5 });
     });
     this.emitter = saved;
     this.spatial = null;
@@ -620,7 +634,7 @@ export class Sfx {
         this.hiss({ duration: 0.2, gain: 0.14, type: 'bandpass', from: this.vary(1200), to: 3200, q: 1.5, send: 0.4 });
       }
       this.elemental(element, heavy ? 1.2 : 0.75);
-      this.grunt(voice, false, heavy ? 0.7 : 0.18);
+      this.grunt(voice, false, heavy ? 0.35 : 0.06);
     });
   }
 
@@ -788,14 +802,14 @@ export class Sfx {
       this.impact(element, 0.5 + Math.min(damage / 40, 0.8));
       if (body) {
         this.sub(0.1 + weight * 0.14, 150 - weight * 40, 36, 0.2 + weight * 0.08);
-        if (damage > 12) this.grunt(voice, true, heavy ? 0.85 : 0.35);
+        if (damage > 12) this.grunt(voice, true, heavy ? 0.5 : 0.12);
       } else {
         this.hiss({ duration: 0.03, gain: 0.3, type: 'highpass', from: 5000, to: 3000, send: 0.25 });
         this.hiss({ duration: 0.14 + weight * 0.1, gain: 0.26, type: 'lowpass', from: 1700, to: 190 });
         this.tone({ duration: 0.18, gain: 0.2 + weight * 0.16, from: 210 - weight * 60, to: 42, type: 'triangle' });
       }
     });
-    if (damage >= 30) this.crowd('gasp', Math.min(1.2, damage / 40));
+    if (damage >= 45) this.crowd('gasp', Math.min(1.1, damage / 50));
   }
 
   /**
@@ -1108,6 +1122,18 @@ export class Sfx {
     bed.gain.gain.linearRampToValueAtTime(on ? 0.5 : 0.32, t + 0.8);
   }
 
+  /** Music dips about 6 dB while the announcer talks, and comes back up gently after. */
+  duck(on: boolean): void {
+    const t = this.now;
+    this.bed.gain.cancelScheduledValues(t);
+    this.bed.gain.setValueAtTime(this.bed.gain.value, t);
+    this.bed.gain.setTargetAtTime(on ? 0.5 : 1, t, on ? 0.06 : 0.35);
+    // Effects and crowd step back about 4 dB so every word lands.
+    this.duckBus.gain.cancelScheduledValues(t);
+    this.duckBus.gain.setValueAtTime(this.duckBus.gain.value, t);
+    this.duckBus.gain.setTargetAtTime(on ? 0.62 : 1, t, on ? 0.05 : 0.4);
+  }
+
   /** The ring locking into place: a heavy stone "thoom" under a gong swell. */
   ringLock(): void {
     this.withPri(Pri.Big, () => {
@@ -1162,10 +1188,7 @@ export class Sfx {
     const src = this.ctx.createBufferSource();
     src.loop = true;
     src.connect(gain);
-    gain.connect(this.dry);
-    const tap = this.ctx.createGain();
-    tap.gain.value = 0.5;
-    gain.connect(tap).connect(this.send);
+    gain.connect(this.bed);
     this.ambience = { gain, source: src };
     void this.music.then((buf) => {
       if (!buf || this.ambience?.source !== src) return;

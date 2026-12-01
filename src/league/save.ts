@@ -20,8 +20,8 @@ const SETTINGS_KEY = 'chi-league.settings';
 import type { PlayDifficulty } from '@/ai/tiers';
 export type { PlayDifficulty };
 
-export interface Settings { volume: number; sensitivity: number; speed: number; skipIntros: boolean; music: boolean; textSize: number; difficulty: PlayDifficulty }
-export const defaultSettings = (): Settings => ({ volume: 0.5, sensitivity: 1, speed: 1, skipIntros: false, music: true, textSize: 1, difficulty: 'normal' });
+export interface Settings { volume: number; sensitivity: number; speed: number; skipIntros: boolean; music: boolean; textSize: number; difficulty: PlayDifficulty; /** Match voices: both booth voices, the announcer alone, or none. */ commentary: 'full' | 'solo' | 'off' }
+export const defaultSettings = (): Settings => ({ volume: 0.5, sensitivity: 1, speed: 1, skipIntros: false, music: true, textSize: 1, difficulty: 'normal', commentary: 'full' });
 
 export const loadCareer = (): Career | null => {
   try {

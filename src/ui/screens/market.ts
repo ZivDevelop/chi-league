@@ -84,15 +84,15 @@ export const offersPanel = (c: Career, colors: TeamColors, onChange: () => void)
             const err = acceptBid(c, bid.id);
             if (err) { toast(err, 'bad'); ui.bad(); return; }
             ui.fanfare(); toast(`${display(b)} sold for ${bid.fee}!`, 'good', '💰'); onChange();
-          } }, 'Accept'),
+          } }, '💰 Accept'),
           h('button.btn.small', { onclick: () => {
             const res = haggleBid(c, bid.id);
             if (res.kind === 'raised') { ui.soft(); toast(res.text, 'good', '🤝'); } else { ui.bad(); toast(res.text, 'bad', '🚪'); }
             onChange();
-          } }, bid.raised ? 'Push again' : 'Ask more'),
+          } }, bid.raised ? '🤝 Push again' : '🤝 Ask more'),
           h('button.btn.small.danger', { onclick: () => {
             const text = rejectBid(c, bid.id);
             ui.back(); toast(text, ambitious ? 'bad' : 'info', '🔒'); onChange();
-          } }, 'Refuse')));
+          } }, '🔒 Refuse')));
     }));
 };

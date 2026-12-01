@@ -81,7 +81,7 @@ export const openOnline = (host: OnlineHost, invite?: string): void => {
       if (code.value.trim().length < 4) { status.textContent = 'Type the room code your friend gave you.'; return; }
       void go(() => Room.join(code.value, who()), 'Joining…');
     },
-  }, 'Join →') as HTMLButtonElement;
+  }, '🚪 Join') as HTMLButtonElement;
   buttons.push(create, join);
   code.addEventListener('keydown', (e) => { if (e.key === 'Enter') join.click(); });
   const close = modal(h('div', null,
@@ -92,7 +92,7 @@ export const openOnline = (host: OnlineHost, invite?: string): void => {
       h('div.online-choice', null, h('h3', null, 'Host'), h('p', null, 'Make a room and send the invite link to your friends.'), create),
       h('div.online-choice', null, h('h3', null, 'Join'), h('p', null, 'Got a code? Type it here.'), h('div.row', null, code, join))),
     status,
-    h('div.modal-actions', null, h('button.btn.ghost', { onclick: () => { if (invite) markUrl(null); close(); } }, 'Back')),
+    h('div.modal-actions', null, h('button.btn.ghost', { onclick: () => { if (invite) markUrl(null); close(); } }, '↩ Back')),
   ));
   if (invite) join.click();
   else setTimeout(() => name.focus(), 50);
@@ -167,7 +167,7 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
         ...(room.isHost
           ? [startBtn, ...(blocker ? [h('div.online-status', null, blocker)] : [])]
           : [h('div.save-info', null, '⏳ Waiting for the host to start…')]),
-        h('button.btn.ghost', { onclick: () => { ui.click(); leave(); } }, 'Leave room')),
+        h('button.btn.ghost', { onclick: () => { ui.click(); leave(); } }, '↩ Leave room')),
       h('div.foot', null, 'Online · peer-to-peer · the host\'s connection runs the match'),
     ));
   };
@@ -190,7 +190,7 @@ const lobby = (host: OnlineHost, room: Room, guestName: string | null): void => 
       h('div.logo', null, h('span.l1', null, 'ROOM'), h('span.l2', null, code)),
       h('div.tag', null, `📡 ${reason} Reconnecting…`),
       note,
-      h('div.menu', null, h('button.btn.ghost', { onclick: () => { stopped = true; ui.click(); markUrl(null); host.exit(); } }, 'Leave')),
+      h('div.menu', null, h('button.btn.ghost', { onclick: () => { stopped = true; ui.click(); markUrl(null); host.exit(); } }, '↩ Leave')),
     ));
     const attempt = async () => {
       if (stopped) return;

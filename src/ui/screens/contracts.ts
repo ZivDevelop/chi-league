@@ -46,15 +46,15 @@ export const openContracts = (c: Career, colors: TeamColors, onChange: () => voi
           onclick: () => { changeYears(c, r, y); offers.delete(r.bender); ui.soft(); draw(); },
         }, `${y}y${y === preferredYears(b) ? ' ★' : ''}`))),
         h('div.rn-offer', null,
-          h('button.btn.small', { onclick: () => set(offer - 1) }, '−'),
+          h('button.btn.small', { onclick: () => set(offer - 1), 'aria-label': 'Lower offer', title: 'Lower offer' }, '➖'),
           h('b', null, `${offer}/wk`),
-          h('button.btn.small', { onclick: () => set(offer + 1) }, '+'),
-          h('button.btn.small.primary', { onclick: () => act(offer) }, 'Offer'),
-          h('button.btn.small.good', { onclick: () => act(r.ask) }, `Pay ${r.ask}`),
+          h('button.btn.small', { onclick: () => set(offer + 1), 'aria-label': 'Raise offer', title: 'Raise offer' }, '➕'),
+          h('button.btn.small.primary', { onclick: () => act(offer) }, '🤝 Offer'),
+          h('button.btn.small.good', { onclick: () => act(r.ask) }, `✍️ Pay ${r.ask}`),
           h('button.btn.small.danger', { onclick: () => {
             if (!confirm(`Let ${b.name} go? They will leave the club.`)) return;
             letGo(c, r); ui.back(); onChange(); draw();
-          } }, 'Let go')))
+          } }, '🚪 Let go')))
         : h('div.rn-done', null, r.status === 'agreed' ? `✍️ Signed · ${b.contract?.years ?? r.years}y at ${b.salary}/wk` : '🚪 Gone'),
     );
   };
@@ -68,7 +68,7 @@ export const openContracts = (c: Career, colors: TeamColors, onChange: () => voi
         ? `${left} bender${left > 1 ? 's' : ''} still unsigned. Anyone unsigned when the season starts leaves the club. Close offers get a counter; lowballs cost patience and mood.`
         : 'All talks are settled.'),
       all.length ? h('div.stack', { style: 'gap:10px' }, ...all.map(row)) : h('div', { style: 'color:var(--muted)' }, 'No contracts are up this year.'),
-      h('div.modal-actions', null, h('button.btn.primary', { onclick: () => close() }, 'Done')),
+      h('div.modal-actions', null, h('button.btn.primary', { onclick: () => close() }, '✅ Done')),
     );
   };
   draw();
