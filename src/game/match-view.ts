@@ -34,6 +34,9 @@ import { explain } from '@/ui/glossary';
 import { crest, portrait, ELEMENT_ICON } from '@/ui/portrait';
 import { ui } from '@/ui/ui-sfx';
 import { DuelRing } from '@/render/effects/duel-ring';
+import type { Relation } from '@/render/team-aura';
+import { relationCss, relationVars } from '@/render/team-aura';
+import { KillFeed } from './kill-feed';
 import type { Engine, FrameOwner } from './engine';
 import type { NetFrame, Room } from '@/net/room';
 import type { InputCommand } from '@/input/command';
@@ -143,6 +146,10 @@ export class MatchView implements FrameOwner {
   /** Ring-out prediction: next tick to look ahead, and who has already been called this round. */
   private nextLookahead = 0;
   private readonly calledOut = new Map<number, number>();
+  /** Knockouts go to a corner feed, not a card over the fight. */
+  private readonly killFeed = new KillFeed();
+  /** Who last hit each seat, and when (seconds): the ring-out credit. */
+  private readonly lastHit: { by: number; at: number }[] = [];
   private paused = false;
   private concluded = false;
   private disposed = false;
@@ -476,6 +483,7 @@ export class MatchView implements FrameOwner {
     const kit = this.kit[f.team ?? 0];
     const view = new FighterView(f, appearanceFor(this.match.benders[i], kit), hexNum(kit.primary));
     view.setFlair(flairOf(this.match.benders[i], !!this.opts.net));
+    view.teamAura.setRelation(this.relationOf(i));
     this.engine.stage.shakeRoot.add(view.group);
     return view;
   }
@@ -519,7 +527,7 @@ export class MatchView implements FrameOwner {
 
   private buildHud(): HTMLElement {
     const [home, away] = this.opts.teams;
-    const root = h('div#hud');
+    const root = h('div#hud', { style: relationVars() });
     root.id = 'hud';
     const sb = h('div.scorebug', null,
       h('div.sb-team.home', { style: `--tc:${this.kit[0].primary}` }, h('span', { html: crest(home.name, this.kit[0], 26) }), h('span.sb-name', null, home.name), (this.els.w0 = h('div.sb-wins'))),
@@ -546,7 +554,7 @@ export class MatchView implements FrameOwner {
     this.els.letterbox = h('div.letterbox', null, h('i'), h('i'));
     this.els.shot = h('div.shot-label');
     this.els.controls = h('div.controls');
-    root.append(this.els.letterbox, this.els.shot, this.els.hurt, this.els.tags, sb, terr, this.els.rosterH, this.els.rosterA, this.els.feed, this.els.banner, this.els.controls);
+    root.append(this.els.letterbox, this.els.shot, this.els.hurt, this.els.tags, sb, terr, this.els.rosterH, this.els.rosterA, this.els.feed, this.els.banner, this.killFeed.el, this.els.controls);
     if (this.humanSeat !== undefined) this.buildPlayerHud(root);
     this.buildRows();
     this.buildControls();
@@ -581,7 +589,8 @@ export class MatchView implements FrameOwner {
       );
       (f.team === 0 ? this.els.rosterH : this.els.rosterA).append(row);
       this.rows[i] = row;
-      const tag = h(`div.tag${you ? '.you' : ''}`, { style: `--tc:${kit.primary}` }, you ? 'YOU' : short(b));
+      const rel = this.relationOf(i);
+      const tag = h(`div.tag.rel-${rel}${you ? '.you' : ''}`, { style: `--tc:${relationCss(rel, kit.primary)}` }, h('span.tn', null, you ? 'YOU' : short(b)), h('i.thp'));
       this.els.tags.append(tag);
       this.tags[i] = tag;
     });
@@ -694,9 +703,19 @@ export class MatchView implements FrameOwner {
     if (surging !== this.surgeMusic) { this.surgeMusic = surging; this.engine.sfx.setSurge(surging); this.hud.classList.toggle('stand-live', surging); }
   }
 
-  private banner(text: string, tone: 'good' | 'bad' | '' = '', small = ''): void {
+  /** You, a teammate or a rival, from the local player's side (online and spectating included). */
+  private relationOf(i: number): Relation {
+    if (i === this.humanSeat) return 'self';
+    return (this.world.fighters[i]?.team ?? 0) === this.opts.mine ? 'ally' : 'enemy';
+  }
+
+  /**
+   * A match callout. `big` is for round start, round end and match end only: a brief,
+   * translucent title in the middle. Everything else is a small pill under the scorebug.
+   */
+  private banner(text: string, tone: 'good' | 'bad' | '' = '', small = '', big = false): void {
     const b = this.els.banner;
-    b.className = `banner ${tone}`;
+    b.className = `banner ${tone}${big ? ' big' : ' callout'}`;
     b.innerHTML = `${esc(text)}${small ? `<small>${esc(small)}</small>` : ''}`;
     void b.offsetWidth;
     b.classList.add('show');
@@ -1683,6 +1702,7 @@ export class MatchView implements FrameOwner {
       row.classList.toggle('bench', !!f.benched);
       const tag = this.tags[i];
       const p = f.state === 'down' ? null : this.project(f.pos.x, 2.75 + f.y, f.pos.z);
+      tag.style.setProperty('--hp', hp.toFixed(3));
       if (!p || i === this.humanSeat) tag.style.display = 'none';
       else { tag.style.display = ''; tag.style.left = `${p.x}px`; tag.style.top = `${p.y}px`; }
     });
@@ -1776,6 +1796,7 @@ export class MatchView implements FrameOwner {
           if (e.weight > 0.6) stage.cheer(e.weight * 0.4);
           // Big hits get a call as chatter (it never delays a ring-out); the star's get the star call.
           this.vo.hit(e.by, e.weight, e.weight > 0.75 && this.hypeStar(e.by, 1));
+          if (e.by !== undefined && e.by !== e.target) this.lastHit[e.target] = { by: e.by, at: elapsed };
           const mineHit = e.by === human && human !== undefined;
           this.floater(e.pos.x, e.pos.z, 2, String(Math.round(e.damage)), mineHit ? 'mine' : '', 16 + e.weight * 16);
           if (e.target === human) { this.els.hurt.classList.add('on'); setTimeout(() => this.els.hurt.classList.remove('on'), 120); }
@@ -1893,8 +1914,11 @@ export class MatchView implements FrameOwner {
           // The splash: now say what it means. The numbers, from the side that is short.
           this.vo.ringOut(e.fighter);
           const b = this.match.benders[e.fighter];
-          const theirs = (w.fighters[e.fighter].team ?? 0) !== mine;
-          this.banner(`${short(b).toUpperCase()} IS OUT!`, theirs ? 'good' : 'bad');
+          // Into the corner feed: attacker, splash, victim. Credit the last hitter if it was recent.
+          const last = this.lastHit[e.fighter];
+          const by = last && elapsed - last.at < 8 ? last.by : null;
+          this.killFeed.push(by === null ? null : { name: short(this.match.benders[by]), rel: this.relationOf(by) }, '🌊', { name: short(b), rel: this.relationOf(e.fighter) }, by === null ? 'ring out' : '');
+          delete this.lastHit[e.fighter];
           kick(0.3);
           break;
         }
@@ -1910,13 +1934,13 @@ export class MatchView implements FrameOwner {
             break;
           }
           this.director.cue('intro', 0, 3, elapsed);
-          this.banner(`Round ${e.number}`, '', this.roundSubtitle());
+          this.banner(`Round ${e.number}`, '', this.roundSubtitle(), true);
           {
             // A round condition gets its own beat before the fight, so nobody
             // walks into a crosswind wondering why their shots miss.
             const mod = this.world.round.modifier ? MODIFIERS[this.world.round.modifier] : null;
-            if (mod) setTimeout(() => { if (!this.paused && !this.disposed) this.banner(mod.name.toUpperCase(), '', mod.blurb); }, 700);
-            setTimeout(() => { if (!this.paused && !this.disposed) this.banner('BEND!', 'good', mod ? mod.name : ''); }, mod ? 1500 : 1000);
+            if (mod) setTimeout(() => { if (!this.paused && !this.disposed) this.banner(mod.name.toUpperCase(), '', mod.blurb, true); }, 700);
+            setTimeout(() => { if (!this.paused && !this.disposed) this.banner('BEND!', 'good', mod ? mod.name : '', true); }, mod ? 1500 : 1000);
           }
           break;
         case 'roundEnd': {
@@ -1945,8 +1969,8 @@ export class MatchView implements FrameOwner {
             if (e.winner !== null) this.lostRound[1 - e.winner] = true;
           }
           if (hero >= 0) this.clutchWin(hero, elapsed);
-          else if (e.winner === null) this.banner('Draw', '', 'Nobody takes the round');
-          else this.banner(e.winner === mine ? 'Round won!' : 'Round lost', e.winner === mine ? 'good' : 'bad');
+          else if (e.winner === null) this.banner('Draw', '', 'Nobody takes the round', true);
+          else this.banner(e.winner === mine ? 'Round won!' : 'Round lost', e.winner === mine ? 'good' : 'bad', '', true);
           // Two rounds each: hold the clock and let the coach pick who goes into the ring.
           // Online the picks were settled when the match was built (each side's first human).
           if (r(w).every((n) => n === LEAGUE_MATCH.roundsToWin - 1) && !this.opts.net && !this.opts.locks?.duelPick) {
@@ -1975,7 +1999,7 @@ export class MatchView implements FrameOwner {
           w.fighters.forEach((f, i) => {
             if (e.winner !== null && (f.team ?? 0) === e.winner && f.state !== 'down') this.views[i]?.celebrate('Dance_Loop');
           });
-          this.banner(won ? 'VICTORY!' : 'DEFEAT', won ? 'good' : 'bad', `${(r(w))[0]} – ${(r(w))[1]}`);
+          this.banner(won ? 'VICTORY!' : 'DEFEAT', won ? 'good' : 'bad', `${(r(w))[0]} – ${(r(w))[1]}`, true);
           break;
         }
         default: break;
@@ -2028,7 +2052,7 @@ export class MatchView implements FrameOwner {
     setTimeout(() => card.classList.add('out'), (INTRO - 0.45) * 1000);
     setTimeout(() => {
       card.remove();
-      if (!this.disposed) this.banner('BEND!', 'good');
+      if (!this.disposed) this.banner('BEND!', 'good', '', true);
     }, INTRO * 1000);
   }
 
@@ -2052,7 +2076,7 @@ export class MatchView implements FrameOwner {
     const f = this.world.fighters[hero];
     const ours = (f.team ?? 0) === this.opts.mine;
     const who = short(this.match.benders[hero]).toUpperCase();
-    this.banner(level === 2 ? 'ONE-MAN ARMY' : 'CLUTCH!', ours ? 'good' : 'bad', `${who} wins it alone · 1 vs ${level + 1}`);
+    this.banner(level === 2 ? 'ONE-MAN ARMY' : 'CLUTCH!', ours ? 'good' : 'bad', `${who} wins it alone · 1 vs ${level + 1}`, true);
     this.vo.clutchHero(hero, level);
     this.engine.stage.cheer(level === 2 ? 2 : 1.6);
     this.engine.sfx.standSurge();

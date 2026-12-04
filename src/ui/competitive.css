@@ -1,0 +1,455 @@
+/* ================================================================== */
+/* Chi League — "Competitive" layer                                    */
+/*                                                                     */
+/* Loaded last, over league.css, theme.css and dock.css. Readability   */
+/* first, like a modern competitive shooter's client:                  */
+/*  - Inter for every word of body, menu and HUD text;                 */
+/*  - Barlow Condensed, bold, only for big titles (--title);           */
+/*  - cool dark slate panels with plain 1px borders, no ornaments;     */
+/*  - higher contrast muted text;                                      */
+/*  - match callouts that never sit on top of the fight: a corner      */
+/*    kill feed, a small pill under the scorebug, and big centre text  */
+/*    only for round start, round end and match end.                   */
+/* Class names and the CSS variables are unchanged, so screens added   */
+/* elsewhere pick this up for free.                                    */
+/* ================================================================== */
+:root {
+  --body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --head: var(--body);
+  --display: var(--body);
+  --title: 'Barlow Condensed', 'Inter', system-ui, sans-serif;
+
+  --bg: #0a0d14;
+  --bg2: #10141e;
+  --panel: #141a26;
+  --panel2: #1b2232;
+  --glass: rgba(16, 20, 30, 0.92);
+  --ink: #07090e;
+  --line: rgba(255, 255, 255, 0.08);
+  --line2: rgba(255, 255, 255, 0.16);
+  --text: #f1f4f9;
+  --muted: #b4bdcd;
+  --dim: #8590a3;
+  --gold: #f6c453;
+  --gold2: #e9a23b;
+  --gold-hi: #ffd978;
+  --good: #4fdc8c;
+  --bad: #ff5a64;
+  --info: #5cb4ff;
+  --fire: #ff7043;
+  --water: #42b3ff;
+  --earth: #8fd35a;
+  --air: #ffd25a;
+  --r: 10px;
+  --r-sm: 7px;
+  --cut: 0px;
+  --shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --brass: linear-gradient(180deg, #ffd978, #f6c453 55%, #e9a23b);
+  --deco-corners: none;
+  --deco-frame: 0 0 0 0 transparent;
+  /* Team relation colours (also set per fighter from Settings in the HUD). */
+  --rel-self: #ffd23f;
+  --rel-ally: #38b6ff;
+  --rel-enemy: #ff3b4a;
+}
+html { font-synthesis-weight: auto; }
+body { font-family: var(--body); background: var(--bg); color: var(--text); letter-spacing: 0; font-feature-settings: 'tnum' 0, 'cv11' 1; }
+::selection { background: rgba(92, 180, 255, 0.35); }
+.muted { color: var(--muted); }
+
+/* ------------------------------------------------------------- type -- */
+/* Everything that used the old display faces: Inter, bold, no faux spacing. (Big titles are re-set to --title below.) */
+.btn.primary,
+.brand .team-name,
+.vs-team .tname,
+.vs-mid .vs,
+.ovr-pill,
+.ladder .rung b,
+.bcard .ovr,
+.bcard .nick,
+.mini-bender .mo,
+.stat-row b,
+.kv b,
+.agg-label,
+.synergy .sn,
+.tbl .pos,
+.fixture .score,
+.up-card .un,
+.sponsor .sn,
+.sponsor .sr,
+.prospect .fee,
+.drill .dn,
+.choice .cn,
+.logo,
+.result-stamp,
+.result-score,
+.reward .rv,
+.reward.big .rl,
+.mvp-card .mn,
+.simbox .simt,
+.simbox .sc,
+#hud .sb-name,
+#hud .sb-clock,
+#hud .banner,
+#hud .replay-tag b,
+#hud .tut-title,
+#hud .dmg,
+.mg .mg-score,
+.gain b,
+.grade,
+.auto-ovr,
+.mv-name,
+#hud .ps-head,
+#hud .ps-vs,
+.trait b,
+.trait-row .tg,
+.fam-chip b,
+.pb-card b,
+.club-name,
+.prestige-badge b,
+.mast-name,
+.news-item .nh,
+.rank .rn,
+.tx-vs-name,
+.tx-num,
+.club-tile b,
+.st-rank b,
+.st-big b,
+.st-best > b,
+.ps-head,
+.core-orb b,
+.core-text h2,
+.tb-head b,
+.tb-count,
+.lobby-vs,
+.countdown,
+.screen-head h2,
+.panel h3,
+.modal h2,
+.hero .kicker,
+.tbl th,
+.seg button,
+.nav button,
+.chip,
+.btn,
+.club-card .cc-name,
+.form-dots i,
+.hero .kicker .live,
+.vs-team .ovr-pill,
+.todo .tt,
+.board .conf-top b,
+.rec-v,
+.slot-tag,
+#hud.final-round .sb-round,
+.final-intro,
+#hud .tray .slot .k,
+.mode-card b,
+.stepper b,
+.game-plan .gp-book b,
+#hud .sb-round,
+#hud .fr .pct,
+#hud .tag,
+#hud .shot-label,
+#hud .banner small,
+.fi-title,
+.fi-name,
+.fi-vs,
+.season-pill .sp-wk,
+.dock-lbl {
+  font-weight: 700; font-style: normal;
+}
+h1, h2, h3, h4 { font-family: var(--body); font-weight: 700; letter-spacing: -0.01em; }
+.screen-head h2 {
+  font-family: var(--title); font-weight: 800; font-size: calc(46px * var(--ts, 1)); letter-spacing: 0.01em;
+  text-transform: uppercase; line-height: 0.95; color: var(--text); text-shadow: none;
+}
+.screen-head h2::after { width: 48px; height: 3px; margin-top: 10px; border-radius: 2px; background: var(--club, var(--gold)); }
+.screen-head .sub { color: var(--muted); font-size: calc(17px * var(--ts, 1)); }
+.panel h3 { color: var(--text); font-size: calc(15px * var(--ts, 1)); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.panel h3 .right { color: var(--muted); font-size: calc(15px * var(--ts, 1)); letter-spacing: 0; text-transform: none; font-weight: 600; }
+.modal h2 { font-family: var(--body); font-weight: 800; letter-spacing: -0.01em; color: var(--text); text-transform: none; }
+.field label { color: var(--muted); font-weight: 600; letter-spacing: 0.02em; }
+.field-note, .muted, small { color: var(--muted); }
+.tbl th { color: var(--muted); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; font-size: calc(13px * var(--ts, 1)); border-bottom: 1px solid var(--line2); }
+.tbl td { border-color: var(--line); }
+
+/* ------------------------------------------------------------ shell -- */
+.shell {
+  background:
+    radial-gradient(900px 480px at 85% -15%, color-mix(in srgb, var(--club) 10%, transparent), transparent 60%),
+    linear-gradient(180deg, rgba(10, 13, 20, 0.9), rgba(8, 10, 16, 0.97));
+}
+.shell::before { opacity: 0; background: none; }
+.topbar { background: rgba(10, 13, 20, 0.94); border-bottom: 1px solid var(--line); box-shadow: none; backdrop-filter: blur(8px); }
+.brand .team-name { font-family: var(--body); font-weight: 800; letter-spacing: 0; text-transform: none; color: var(--text); }
+.brand .league-name { color: var(--muted); letter-spacing: 0.08em; font-weight: 600; }
+.res { background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); border-radius: 8px; }
+.chip { color: var(--text); font-weight: 700; }
+.chip .lbl { color: var(--muted); font-weight: 600; letter-spacing: 0.06em; }
+.chip + .chip { box-shadow: -1px 0 0 var(--line); border-radius: 0; }
+.chip.pulse { background: rgba(246, 196, 83, 0.14); }
+
+.nav { background: rgba(10, 13, 20, 0.72); border-right: 1px solid var(--line); box-shadow: none; }
+.nav button { border-radius: 8px; color: var(--muted); font-weight: 600; letter-spacing: 0.04em; }
+.nav button:hover { background: rgba(255, 255, 255, 0.05); color: var(--text); }
+.nav button.on { color: #fff; background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px var(--line2); }
+.nav button.on::before { left: -12px; top: 8px; bottom: 8px; width: 3px; height: auto; margin: 0; border-radius: 2px; transform: none; background: var(--club, var(--gold)); box-shadow: none; }
+.nav .badge { border-radius: 999px; box-shadow: 0 0 0 2px var(--bg); }
+
+.club-card { border-radius: var(--r); border: 1px solid var(--line2); background: linear-gradient(150deg, color-mix(in srgb, var(--club) 18%, var(--panel)), var(--bg2) 75%); box-shadow: none; }
+.club-card::after { display: none; }
+.club-card .cc-name { font-family: var(--body); font-weight: 800; letter-spacing: 0; text-transform: none; }
+.form-dots i { border-radius: 4px; clip-path: none; }
+.form-dots i.w { background: rgba(79, 220, 140, 0.18); color: var(--good); }
+.form-dots i.l { background: rgba(255, 90, 100, 0.18); color: var(--bad); }
+
+/* --------------------------------------------------- panels & cards -- */
+.panel {
+  border-radius: var(--r); border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(27, 34, 50, 0.94), rgba(18, 23, 34, 0.96));
+  box-shadow: var(--shadow); clip-path: none;
+}
+.panel::before { left: 0; right: 0; top: 0; height: 2px; border-radius: var(--r) var(--r) 0 0; opacity: 0.9; background: linear-gradient(90deg, var(--club, var(--gold)), transparent 70%); }
+.bcard, .mv-card { border-radius: var(--r); }
+.kv div { border-radius: var(--r-sm); background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); }
+.kv b { color: var(--text); }
+.kv span { color: var(--muted); }
+.mini-bender, .todo, .obj, .rec, .tl-card, .bm-move, .points-bar .pt, .standing-strip, .stepper li, .mode-card, .controls-card, .tip-banner, .auto-row, .stakes { border-radius: var(--r-sm); }
+.todo { background: rgba(255, 255, 255, 0.04); border-color: var(--line); border-left-color: var(--gold); }
+.mode-card { border-color: var(--line2); background: rgba(255, 255, 255, 0.03); }
+.mode-card:hover, .mode-card:focus-visible { border-color: rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.06); }
+.mode-card.primary { border-color: rgba(246, 196, 83, 0.6); background: linear-gradient(135deg, rgba(246, 196, 83, 0.12), rgba(255, 255, 255, 0.02)); box-shadow: none; }
+.mode-card b, .stepper b, .game-plan .gp-book b { font-family: var(--body); font-weight: 700; letter-spacing: 0; }
+.stepper .st-num, .stepper li.now .st-num { border-radius: 999px; clip-path: none; }
+.stakes { background: rgba(246, 196, 83, 0.08); border-color: rgba(246, 196, 83, 0.3); }
+.ss-path span.here, .new-card .nc-badge { color: #1a1206; background: var(--gold); }
+
+/* ----------------------------------------------------------- buttons -- */
+.btn {
+  font-family: var(--body); font-weight: 700; letter-spacing: 0.01em; text-transform: none;
+  border-radius: 8px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line2); color: var(--text);
+}
+.btn:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.32); }
+.btn.primary {
+  font-family: var(--body); font-weight: 800; letter-spacing: 0.02em; text-transform: uppercase; color: #1a1206;
+  background: linear-gradient(180deg, #ffd978, var(--gold)); border: 0; border-radius: 8px; clip-path: none;
+  box-shadow: 0 2px 0 #b07a1e, 0 8px 22px rgba(246, 196, 83, 0.22); padding-inline: 22px;
+}
+.btn.primary:hover { background: linear-gradient(180deg, #ffe39a, #f8cd66); }
+.btn.primary.big, .btn.huge { padding-inline: 34px; }
+.btn.good { border-radius: 8px; background: linear-gradient(180deg, #6ee7a5, #35c17a); color: #062012; border: 0; }
+.btn.danger { border-color: rgba(255, 90, 100, 0.5); color: #ffb3b9; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); font-weight: 600; }
+.btn.ghost:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+.seg { border-radius: 8px; background: rgba(0, 0, 0, 0.3); border-color: var(--line2); }
+.seg button { border-radius: 6px; font-family: var(--body); font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--muted); }
+.seg button.on { background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); color: #fff; }
+.info-chip:hover, .info-chip:focus-visible, .help-btn:hover, .help-btn:focus-visible { background: var(--gold); color: #1a1206; }
+
+/* --------------------------------------------------------- hub hero -- */
+.hero {
+  border-radius: var(--r); border: 1px solid var(--line2); clip-path: none; box-shadow: var(--shadow);
+  background:
+    linear-gradient(105deg, color-mix(in srgb, var(--home, #2a3346) 22%, transparent) 0 48%, transparent 48.2% 51.8%, color-mix(in srgb, var(--away, #2a3346) 22%, transparent) 52%),
+    linear-gradient(180deg, #171d2b, #0e121b);
+}
+.hero::before { opacity: 0; background: none; }
+.hero .kicker { color: var(--muted); letter-spacing: 0.12em; font-weight: 700; }
+.vs-team .tname { font-family: var(--title); font-weight: 800; letter-spacing: 0.01em; text-transform: uppercase; font-size: calc(32px * var(--ts, 1)); }
+.vs-mid .vs {
+  font-family: var(--title); font-weight: 800; font-style: italic; color: var(--text); background: none;
+  clip-path: none; padding: 0; font-size: calc(40px * var(--ts, 1)); text-shadow: none; animation: none;
+}
+
+/* ---------------------------------------------------- modals & toasts -- */
+.modal-backdrop { background: rgba(5, 7, 12, 0.74); backdrop-filter: blur(3px); }
+.modal {
+  border-radius: 12px; border: 1px solid var(--line2); clip-path: none;
+  background: linear-gradient(180deg, #1a2030, #121722);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.65);
+}
+.toast { border-radius: 10px; background: rgba(20, 26, 38, 0.97); border: 1px solid var(--line2); border-left: 4px solid var(--info); font-family: var(--body); }
+.coach-bubble { border-radius: 10px; background: #1a2030; border-color: var(--line2); }
+.coach-ring { border-radius: 8px; border-color: var(--gold); }
+.ck kbd { border-radius: 5px; background: linear-gradient(#2a3246, #1a2030); border-color: #3a4560; font-family: var(--body); }
+
+/* ------------------------------------------------------------- title -- */
+.title { background: radial-gradient(ellipse at center, rgba(8, 10, 16, 0.35), rgba(8, 10, 16, 0.88) 75%); }
+.title::before { display: none; }
+.logo { font-family: var(--title); gap: 2px; filter: drop-shadow(0 10px 30px rgba(0, 0, 0, 0.6)); }
+.logo .l1 {
+  font-weight: 800; font-style: italic; font-size: clamp(72px, 12vw, 150px); letter-spacing: 0.01em; line-height: 0.9;
+  background: linear-gradient(180deg, #fff 0%, #ffe39a 55%, var(--gold) 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+  -webkit-text-stroke: 0; filter: none;
+}
+.logo .l2 {
+  font-family: var(--body); font-weight: 700; font-size: clamp(14px, 1.8vw, 20px); letter-spacing: 0.6em; margin-right: -0.6em;
+  color: var(--text); padding: 6px 0 0; border-top: 0;
+}
+.logo .l2::before, .logo .l2::after { display: none; }
+.title .tag { color: #dfe5ef; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); font-size: calc(17px * var(--ts, 1)); line-height: 1.5; max-width: 560px; }
+.title .elements .glyph { filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.5)); }
+
+/* --------------------------------------------------- big result text -- */
+.result-stamp, .grade, .mast-name, .fi-title, .club-name { font-family: var(--title); font-weight: 800; letter-spacing: 0.01em; }
+.result-score { font-family: var(--title); font-weight: 800; }
+
+/* ====================================================== match HUD == */
+#hud { color: var(--text); font-family: var(--body); }
+#hud .sb-team {
+  margin: 6px 0; border-top: 0; border-bottom: 0; box-shadow: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), transparent 50%, rgba(0, 0, 0, 0.2)), color-mix(in srgb, var(--tc, #555) 70%, #0b0e15);
+}
+#hud .sb-team::after { background: none; }
+#hud .sb-team.home { border-left: 0; border-radius: 8px 0 0 8px; clip-path: none; padding-left: 14px; }
+#hud .sb-team.away { border-right: 0; border-radius: 0 8px 8px 0; clip-path: none; padding-right: 14px; }
+#hud .sb-name { font-family: var(--body); font-weight: 800; letter-spacing: 0; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); color: #fff; }
+#hud .sb-wins i { border-radius: 2px; transform: rotate(45deg); background: rgba(0, 0, 0, 0.4); border: 1.5px solid rgba(255, 255, 255, 0.6); }
+#hud .sb-wins i.on { background: #fff; border-color: #fff; box-shadow: 0 0 8px rgba(255, 255, 255, 0.6); }
+#hud .sb-mid { background: rgba(10, 13, 20, 0.92); border: 0; box-shadow: inset 0 0 0 1px var(--line2); clip-path: none; border-radius: 8px; padding: 10px 20px 8px; }
+#hud .sb-mid::before { display: none; }
+#hud .sb-clock { font-family: var(--body); font-weight: 800; color: #fff; letter-spacing: 0; text-shadow: none; font-variant-numeric: tabular-nums; }
+#hud .sb-clock.low { color: #ff7a7a; }
+#hud .sb-round { font-family: var(--body); font-weight: 700; color: var(--muted); letter-spacing: 0.12em; font-size: calc(12px * var(--ts, 1)); }
+#hud .territory .tb { border-radius: 3px; background: rgba(0, 0, 0, 0.5); box-shadow: inset 0 0 0 1px var(--line2); }
+#hud .territory::before { display: none; }
+
+#hud .fr { border-radius: 8px; background: rgba(12, 15, 23, 0.8); border: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--rel, transparent); }
+#hud .roster.away .fr { background: rgba(12, 15, 23, 0.8); box-shadow: inset -3px 0 0 var(--rel, transparent); }
+#hud .fr .portrait { border-radius: 6px; box-shadow: none; }
+#hud .fr .fn { color: var(--text); font-weight: 700; }
+#hud .fr .fz { border-radius: 4px; background: rgba(255, 255, 255, 0.1); color: var(--muted); font-family: var(--body); }
+#hud .fr .hb, #hud .fr .cb { border-radius: 3px; background: rgba(0, 0, 0, 0.5); }
+#hud .fr .hb i { background: linear-gradient(90deg, #35c17a, #6ee7a5); }
+#hud .fr .hb i.low { background: linear-gradient(90deg, #d23a44, #ff7a7a); }
+#hud .fr .pct { font-family: var(--body); font-weight: 800; font-variant-numeric: tabular-nums; }
+#hud .fr.you { border-color: var(--rel-self); box-shadow: inset 3px 0 0 var(--rel-self), 0 0 0 1px var(--rel-self); }
+/* The roster element badge: back to the plain icon instead of the deco medallion. */
+#hud .fr .fn > span:first-child svg.ic:first-of-type { background: none !important; width: 1.1em; height: 1.1em; vertical-align: -0.18em; }
+#hud .fr .fn > span:first-child svg.ic:first-of-type > * { display: revert; }
+.title .elements .glyph > * { display: revert; }
+.title .elements span .glyph { background: none !important; }
+
+#hud .feed .feed-lines div { border-radius: 6px; background: rgba(12, 15, 23, 0.82); color: var(--text); font-weight: 600; box-shadow: none; }
+#hud .feed-toggle { border-radius: 6px; background: rgba(12, 15, 23, 0.85); border-color: var(--line2); color: var(--muted); }
+#hud .controls .btn { background: rgba(12, 15, 23, 0.86); }
+#hud .controls .btn.on { border-color: var(--gold); color: var(--gold-hi); }
+
+#hud .tray .slot { border-radius: 8px; background: rgba(12, 15, 23, 0.85); border: 2px solid var(--line2); box-shadow: none; }
+#hud .tray .slot.ready { border-color: rgba(255, 255, 255, 0.55); }
+#hud .tray .slot.charged { border-color: var(--gold); box-shadow: 0 0 12px var(--gold); }
+#hud .tray .slot .k { font-family: var(--body); font-weight: 800; letter-spacing: 0; color: #fff; }
+#hud .tray .slot .nm { color: var(--muted); font-size: calc(12px * var(--ts, 1)); font-weight: 600; }
+#hud .you-bars .hb, #hud .you-bars .cb, #hud .you-bars .ub { border-radius: 4px; border-color: rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.55); }
+#hud .you-bars .hb i { background: linear-gradient(90deg, #35c17a, #6ee7a5); }
+#hud .you-bars .ub i { background: var(--gold); }
+#hud .hint, #hud .call-flash, #hud .tut-card { border-radius: 10px; background: rgba(12, 15, 23, 0.9); border: 1px solid var(--line2); }
+#hud .dmg { font-family: var(--body); font-weight: 800; color: #fff; text-shadow: 0 2px 3px rgba(0, 0, 0, 0.7); }
+#hud .dmg.mine { color: var(--gold-hi); }
+#hud .replay-tag b { font-family: var(--body); font-weight: 800; letter-spacing: 0.3em; }
+#hud .shot-label { font-family: var(--body); font-weight: 700; letter-spacing: 0.12em; background: rgba(10, 13, 20, 0.75); border-radius: 6px; box-shadow: inset 3px 0 0 var(--gold); }
+#hud .letterbox i:first-child, #hud .letterbox i:last-child { box-shadow: none; }
+
+/* -- name plates over heads: relation colour, name, and a thin health bar -- */
+#hud .tag {
+  --tc: var(--rel-enemy);
+  display: grid; gap: 2px; padding: 2px 8px 3px; border-radius: 5px; font-family: var(--body); font-weight: 700; letter-spacing: 0;
+  font-size: calc(13px * var(--ts, 1)); color: #fff; background: rgba(8, 10, 16, 0.78);
+  border: 1.5px solid var(--tc); box-shadow: 0 0 10px color-mix(in srgb, var(--tc) 45%, transparent); text-shadow: none;
+}
+#hud .tag .tn { color: color-mix(in srgb, var(--tc) 55%, #fff); line-height: 1.1; text-align: center; }
+#hud .tag .thp { display: block; height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--tc) calc(var(--hp, 1) * 100%), rgba(255, 255, 255, 0.16) 0); }
+#hud .tag::after { border-top-color: var(--tc); }
+#hud .tag.you { background: rgba(8, 10, 16, 0.78); color: #fff; }
+#hud .tag.you::after { border-top-color: var(--tc); }
+#hud .tag.target { background: rgba(8, 10, 16, 0.85); outline: 2px solid #fff; }
+#hud .tag.target::after { border-top-color: var(--tc); }
+
+/* -- kill feed: top right, above the away roster -- */
+#hud .kill-feed {
+  position: absolute; top: 12px; right: 12px; z-index: 3; pointer-events: none;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+  width: min(330px, calc(50vw - min(380px, 50vw - 12px) - 24px));
+}
+#hud .kf-line {
+  display: flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 11px; border-radius: 6px;
+  background: rgba(8, 10, 16, 0.74); border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: calc(15px * var(--ts, 1)); font-weight: 700; white-space: nowrap;
+  animation: kf-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  transition: opacity 0.4s, transform 0.4s;
+}
+#hud .kf-line.kf-good { border-right: 3px solid var(--rel-ally); }
+#hud .kf-line.kf-bad { border-right: 3px solid var(--rel-enemy); }
+#hud .kf-line.kf-you { background: rgba(30, 26, 12, 0.86); border-color: color-mix(in srgb, var(--rel-self) 60%, transparent); }
+#hud .kf-line.out { opacity: 0; transform: translateX(16px); }
+#hud .kf-name { color: var(--rc); overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+#hud .kf-icon { font-size: 1.05em; line-height: 1; }
+#hud .kf-note { color: var(--muted); font-weight: 600; font-size: 0.86em; }
+@keyframes kf-in { from { opacity: 0; transform: translateX(24px); } }
+/* Narrow screens: the scorebug takes the top corners, so the feed sits just under it on the right. */
+@media (max-width: 1180px) {
+  #hud .kill-feed { top: auto; bottom: 120px; right: 12px; width: min(300px, 46vw); }
+}
+
+/* -- callouts: never over the fight -- */
+#hud .banner {
+  /* Default: a small pill under the scorebug (last stand, streaks, sudden death, spectating...). */
+  top: 96px; left: 0; right: 0; margin: 0 auto; width: fit-content; max-width: min(80vw, 560px);
+  padding: 5px 16px 6px; border-radius: 999px; isolation: isolate;
+  background: rgba(8, 10, 16, 0.72); border: 1px solid var(--line2); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  font-family: var(--body); font-weight: 800; font-size: calc(17px * var(--ts, 1)); line-height: 1.15;
+  letter-spacing: 0.02em; text-transform: uppercase; text-shadow: none; color: #fff; text-align: center;
+}
+#hud .banner::before, #hud .banner::after { display: none; content: none; }
+#hud .banner small {
+  display: block; margin: 1px auto 0; padding: 0; border: 0; width: auto;
+  font-family: var(--body); font-weight: 600; font-size: 0.72em; letter-spacing: 0; text-transform: none; color: var(--muted);
+}
+#hud .banner.good { color: #ffe08a; border-color: rgba(246, 196, 83, 0.45); }
+#hud .banner.bad { color: #ffb0b6; border-color: rgba(255, 90, 100, 0.45); }
+#hud .banner.show { animation: callout 2s cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards; }
+@keyframes callout {
+  0% { opacity: 0; transform: translateY(-8px) scale(0.92); }
+  10% { opacity: 1; transform: none; }
+  84% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+/* Round start, round end, match end: a brief translucent title, high and clear of the fighters' heads. */
+#hud .banner.big {
+  top: 24%; max-width: min(92vw, 1000px); padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  font-family: var(--title); font-weight: 800; font-style: italic; font-size: clamp(46px, 6.5vw, 84px); line-height: 1;
+  letter-spacing: 0.01em; color: rgba(255, 255, 255, 0.9); text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35), 0 0 24px rgba(0, 0, 0, 0.45);
+}
+#hud .banner.big.good { color: rgba(255, 224, 138, 0.92); }
+#hud .banner.big.bad { color: rgba(255, 176, 182, 0.9); }
+#hud .banner.big small { margin-top: 6px; font-family: var(--body); font-style: normal; font-weight: 700; font-size: max(15px, 0.24em); letter-spacing: 0.08em; text-transform: uppercase; color: rgba(225, 231, 241, 0.85); }
+#hud .banner.big.show { animation: big-title 1.25s cubic-bezier(0.2, 0.8, 0.2, 1) forwards; }
+@keyframes big-title {
+  0% { opacity: 0; transform: translateY(8px) scale(0.96); }
+  14% { opacity: 1; transform: none; }
+  72% { opacity: 0.92; transform: none; }
+  100% { opacity: 0; transform: translateY(-6px); }
+}
+/* Hot-hand flashes and similar: up with the callouts, not across the middle. */
+#hud .call-flash { top: 140px; font-family: var(--body); font-weight: 700; font-size: calc(15px * var(--ts, 1)); padding: 5px 14px; }
+#hud .call-flash.hot { top: 140px; }
+#hud.spectating .banner.callout { top: 96px; }
+
+/* -- final-round intro (a pre-round hold, not during play) -- */
+.final-intro { font-family: var(--body); }
+.fi-title { -webkit-background-clip: initial; background-clip: initial; background: none; color: #fff; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.5)); font-style: italic; }
+.fi-side { border-radius: 10px; clip-path: none; border: 1px solid var(--line2); box-shadow: 0 0 30px rgba(0, 0, 0, 0.5); background: linear-gradient(160deg, color-mix(in srgb, var(--tc) 50%, #0e121b) 0%, #0e121b 100%); }
+.fi-name { font-family: var(--title); font-weight: 800; }
+.fi-vs { font-family: var(--title); font-weight: 800; font-style: italic; color: #fff; background: none; clip-path: none; padding: 0 10px; }
+.fi-bar { background: var(--ink); }
+.fi-bar.top, .fi-bar.bot { box-shadow: none; }
+
+@media (max-width: 720px) {
+  .nav { background: rgba(10, 13, 20, 0.97); border-right: 0; border-top: 1px solid var(--line); }
+  .nav button.on::before { left: 20%; right: 20%; top: -1px; bottom: auto; width: auto; height: 3px; }
+  #hud .banner { top: 82px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #hud .banner.show, #hud .banner.big.show { animation-duration: 1.6s; }
+  #hud .kf-line { animation: none; }
+}

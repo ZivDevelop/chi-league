@@ -2,6 +2,7 @@
 import './ui/league.css';
 import './ui/theme.css';
 import './ui/dock.css';
+import './ui/competitive.css';
 import { Engine } from '@/game/engine';
 import { App } from '@/ui/app';
 import { installIconizer } from '@/ui/icons';
