@@ -15,9 +15,10 @@
  * match so far to it, then hands its bender back from the AI.
  */
 import Peer, { type DataConnection } from 'peerjs';
-import type { ElementId } from '@/data/elements';
+import { PLAYABLE_ELEMENTS, normalizeLoadout, type ElementId, type Loadout } from '@/data/elements';
 import type { InputCommand } from '@/input/command';
 import type { TeamCall } from '@/league/match';
+import { readOnlinePresets, saveOnlinePresets, type OnlinePresets } from './online-loadout';
 
 export const SEATS = 6;
 const PREFIX = 'chileague-';
@@ -42,18 +43,19 @@ const REPLAY_BYTES = 11000;
 /** Survives a refresh of this tab (so a reload reclaims the seat) but differs per tab. */
 const TOKEN_KEY = 'chi-online-token';
 
-export interface LobbyPlayer { id: string; token: string; name: string; seat: number; element: ElementId; away?: boolean }
-export interface LobbyState { code: string; hostId: string; players: LobbyPlayer[]; noAi?: boolean }
+export interface LobbyPlayer { id: string; token: string; name: string; seat: number; element: ElementId; loadout?: Loadout; away?: boolean }
+export interface LobbyState { code: string; hostId: string; players: LobbyPlayer[]; noAi?: boolean; customMoves: true }
 /** Who fills each seat when the match starts; `peer` is the player's token, or null for an AI seat. */
-export interface SeatPlan { element: ElementId; name: string | null; peer: string | null; team?: 0 | 1 }
+export interface SeatPlan { element: ElementId; name: string | null; peer: string | null; team?: 0 | 1; loadout?: Loadout }
 export interface MatchStart { seed: number; delay: number; seats: SeatPlan[] }
 export interface NetCall { seat: number; order: TeamCall }
 export interface NetFrame { inputs: (InputCommand | null)[]; calls: NetCall[]; drops: number[]; back?: number[] }
 
 type Msg =
-  | { type: 'hello'; name: string; token?: string }
+  | { type: 'hello'; name: string; token?: string; presets: OnlinePresets }
   | { type: 'lobby'; state: LobbyState }
-  | { type: 'pick'; seat: number; element: ElementId }
+  | { type: 'pick'; seat: number; element: ElementId; loadout?: Loadout }
+  | { type: 'loadout'; element: ElementId; loadout: Loadout }
   | { type: 'start'; start: MatchStart }
   | { type: 'rejoin'; start: MatchStart; state: LobbyState; from: number; frames: (NetFrame | null)[] }
   | { type: 'in'; t: number; cmd: InputCommand; call?: TeamCall }
@@ -71,7 +73,6 @@ const EMPTY: NetFrame = { inputs: [], calls: [], drops: [] };
 /** JSON round trip, so the local copy of a command matches the one every peer receives bit for bit. */
 const wire = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const code5 = (): string => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('');
-const ELEMENTS: ElementId[] = ['fire', 'water', 'earth', 'air'];
 
 const myToken = (): string => {
   try {
@@ -100,6 +101,7 @@ export class Room {
 
   state: LobbyState;
   readonly token = myToken();
+  private readonly presets = readOnlinePresets();
   private readonly conns = new Map<string, DataConnection>();
   /** Host: connection id -> player token. */
   private readonly tokens = new Map<string, string>();
@@ -143,7 +145,7 @@ export class Room {
   private introDone = false;
 
   private constructor(private readonly peer: Peer, readonly isHost: boolean, code: string, private hostConn: DataConnection | null) {
-    this.state = { code, hostId: isHost ? peer.id : PREFIX + code, players: [] };
+    this.state = { code, hostId: isHost ? peer.id : PREFIX + code, players: [], customMoves: true };
     if (isHost) this.held = null;
   }
 
@@ -159,7 +161,7 @@ export class Room {
         const peer = new Peer(PREFIX + code, { debug: 0 });
         peer.once('open', () => {
           const room = new Room(peer, true, code, null);
-          room.state.players.push({ id: peer.id, token: room.token, name, seat: 0, element: 'fire' });
+          room.state.players.push({ id: peer.id, token: room.token, name, seat: 0, element: 'fire', loadout: room.presets.fire });
           peer.on('connection', (c) => room.accept(c));
           peer.on('disconnected', () => { if (!room.closed) peer.reconnect(); });
           resolve(room);
@@ -188,10 +190,16 @@ export class Room {
         conn.on('data', (d) => {
           const m = d as Msg;
           if (!settled && m.type === 'refuse') { clearTimeout(timer); fail(m.reason); return; }
-          if (!settled && (m.type === 'lobby' || m.type === 'rejoin')) { settled = true; clearTimeout(timer); room.state = m.state; resolve(room); }
+          if (!settled && (m.type === 'lobby' || m.type === 'rejoin')) {
+            clearTimeout(timer);
+            if (m.state.customMoves !== true) { fail('Ask the host to refresh Chi League, then try again.'); return; }
+            settled = true;
+            room.state = m.state;
+            resolve(room);
+          }
           if (room.held) room.held.push(m); else room.fromHost(m);
         });
-        conn.on('open', () => conn.send({ type: 'hello', name, token: room.token } satisfies Msg));
+        conn.on('open', () => conn.send({ type: 'hello', name, token: room.token, presets: room.presets } satisfies Msg));
         conn.on('close', () => { if (settled) room.shut('Lost connection to the room.'); else fail('The room closed.'); });
         conn.on('error', () => { if (settled) room.shut('Lost connection to the room.'); });
       });
@@ -236,8 +244,18 @@ export class Room {
 
   /** Move to a free seat and/or change element. */
   pick(seat: number, element: ElementId): void {
-    if (this.isHost) this.applyPick(this.peer.id, seat, element);
-    else this.hostConn?.send({ type: 'pick', seat, element } satisfies Msg);
+    const loadout = this.presets[element];
+    if (this.isHost) this.applyPick(this.peer.id, seat, element, loadout);
+    else this.hostConn?.send({ type: 'pick', seat, element, loadout } satisfies Msg);
+  }
+
+  equipMoves(element: ElementId, draft: Loadout): void {
+    if (this.start || this.me?.element !== element) return;
+    const loadout = normalizeLoadout(element, draft);
+    this.presets[element] = loadout;
+    saveOnlinePresets(this.presets);
+    if (this.isHost) this.applyLoadout(this.peer.id, element, loadout);
+    else this.hostConn?.send({ type: 'loadout', element, loadout } satisfies Msg);
   }
 
   /** Host: with AI off, only players take the deck, even if the sides come out uneven. */
@@ -247,11 +265,21 @@ export class Room {
     this.publish();
   }
 
-  private applyPick(id: string, seat: number, element: ElementId): void {
+  private applyPick(id: string, seat: number, element: ElementId, loadout?: Loadout): void {
     const p = this.state.players.find((q) => q.id === id);
     if (!p || this.start) return;
     if (seat >= 0 && seat < SEATS && !this.state.players.some((q) => q !== p && q.seat === seat)) p.seat = seat;
-    if (ELEMENTS.includes(element)) p.element = element;
+    if (element !== p.element && PLAYABLE_ELEMENTS.includes(element)) {
+      p.element = element;
+      p.loadout = loadout ? normalizeLoadout(element, loadout) : undefined;
+    }
+    this.publish();
+  }
+
+  private applyLoadout(id: string, element: ElementId, loadout: Loadout): void {
+    const p = this.state.players.find((q) => q.id === id);
+    if (!p || this.start || p.element !== element) return;
+    p.loadout = normalizeLoadout(element, loadout);
     this.publish();
   }
 
@@ -270,8 +298,8 @@ export class Room {
     const plan = (s: number): SeatPlan | null => {
       const p = player(s);
       const team = (s < 3 ? 0 : 1) as 0 | 1;
-      if (p) return { element: p.element, name: p.name, peer: p.token, team };
-      return this.state.noAi ? null : { element: ELEMENTS[Math.floor(Math.random() * 4)], name: null, peer: null, team };
+      if (p) return { element: p.element, name: p.name, peer: p.token, team, loadout: p.loadout };
+      return this.state.noAi ? null : { element: PLAYABLE_ELEMENTS[Math.floor(Math.random() * PLAYABLE_ELEMENTS.length)], name: null, peer: null, team };
     };
     // Home seats first, then away: a seat's index is its fighter's index in the match.
     const seats = Array.from({ length: SEATS }, (_, s) => plan(s)).filter((s): s is SeatPlan => s !== null);
@@ -299,6 +327,7 @@ export class Room {
   private fromClient(c: DataConnection, m: Msg): void {
     switch (m.type) {
       case 'hello': {
+        if (!m.presets || typeof m.presets !== 'object') { this.refuse(c, 'Refresh Chi League to join this room.'); return; }
         const token = String(m.token ?? c.peer);
         const name = String(m.name).slice(0, 16) || 'Bender';
         // Same player on a new connection (a refresh beat the old one closing): retire the old one.
@@ -309,11 +338,15 @@ export class Room {
         if (seat === null) { this.refuse(c, 'That room is full (6 players).'); return; }
         this.conns.set(c.peer, c);
         this.tokens.set(c.peer, token);
-        this.state.players.push({ id: c.peer, token, name, seat, element: ELEMENTS[seat % 4] });
+        const element = PLAYABLE_ELEMENTS[seat % PLAYABLE_ELEMENTS.length];
+        const saved = m.presets[element];
+        const loadout = saved ? normalizeLoadout(element, saved) : undefined;
+        this.state.players.push({ id: c.peer, token, name, seat, element, loadout });
         this.publish();
         return;
       }
-      case 'pick': this.applyPick(c.peer, m.seat, m.element); return;
+      case 'pick': this.applyPick(c.peer, m.seat, m.element, m.loadout); return;
+      case 'loadout': this.applyLoadout(c.peer, m.element, m.loadout); return;
       case 'in': {
         const seat = this.seatOf(c.peer);
         if (seat !== null) this.receive(seat, m.t, m.cmd, m.call);

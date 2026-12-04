@@ -7,18 +7,28 @@
  */
 import { buildOnlineMatch, worldHash } from '../src/net/online-match';
 import type { MatchStart } from '../src/net/room';
-import { emptyCommand } from '../src/input/command';
+import { ABILITY_SLOTS } from '../src/data/elements';
+import { BUTTON, emptyCommand } from '../src/input/command';
 import { createRng, random } from '../src/sim/rng';
 import { capture, restore } from '../src/net/snapshot';
 
 const run = (label: string, start: MatchStart, dropSeat: number): void => {
   const a = buildOnlineMatch(start).match;
-  const b = buildOnlineMatch(start).match;
+  const b = buildOnlineMatch(JSON.parse(JSON.stringify(start)) as MatchStart).match;
   const c = buildOnlineMatch(start).match;
   const noise = createRng(3);
   const n = start.seats.length;
   if (a.world.fighters.length !== n) { console.error(`${label}: ${a.world.fighters.length} fighters for ${n} seats`); process.exit(1); }
   const humans = start.seats.flatMap((s, i) => (s.peer ? [i] : []));
+  start.seats.forEach((seat, i) => {
+    if (!seat.loadout) return;
+    for (const match of [a, b, c]) {
+      if (ABILITY_SLOTS.some((slot) => match.world.fighters[i].loadout[slot] !== seat.loadout![slot])) {
+        console.error(`${label}: loadout was not applied to seat ${i}`);
+        process.exit(1);
+      }
+    }
+  });
   const rng = createRng(7);
   let t = 0;
   for (; t < 60 * 60 * 6 && !a.done; t++) {
@@ -27,6 +37,7 @@ const run = (label: string, start: MatchStart, dropSeat: number): void => {
       const c = emptyCommand();
       c.moveX = random(rng) * 2 - 1; c.moveZ = random(rng) * 2 - 1;
       c.aimYaw = random(rng) * Math.PI * 2;
+      if (start.seats[i].loadout && t % 67 < 2) c.buttons = BUTTON[ABILITY_SLOTS[Math.floor(t / 67) % ABILITY_SLOTS.length]];
       return c;
     });
     const wire = JSON.parse(JSON.stringify(inputs));
@@ -56,10 +67,12 @@ run('3v3+AI', {
   ],
 }, 2);
 
-run('1v2 no AI', {
+run('1v2 no AI with custom moves', {
   seed: 999, delay: 6,
   seats: [
-    { element: 'fire', name: 'Ann', peer: 'a', team: 0 },
+    { element: 'fire', name: 'Ann', peer: 'a', team: 0, loadout: {
+      primary: 'fire_lance', secondary: 'comet_kick', utility: 'backdraft', ultimate: 'dragon_breath',
+    } },
     { element: 'water', name: 'Bo', peer: 'b', team: 1 }, { element: 'earth', name: 'Cy', peer: 'c', team: 1 },
   ],
 }, 1);

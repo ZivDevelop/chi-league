@@ -138,3 +138,21 @@
 @media (prefers-reduced-motion: reduce) {
   .dock-btn .dock-ico, .dock-btn:hover .dock-ico .ic, .dock-badge { animation: none !important; transition: none; }
 }
+
+/* ---------------------------------------------------- icon-first buttons --
+ * Every action button leads with a drawn icon, sized up so the picture reads
+ * before the word. Buttons that are only an icon (+, −) become round.
+ */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.4em; }
+.btn .ictext { display: inline-flex; align-items: center; gap: 0.4em; }
+.btn > .ic:first-child, .btn .ictext > .ic:first-child {
+  width: 1.45em; height: 1.45em; vertical-align: 0; flex: none; margin-left: -0.15em;
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.35)); transition: transform 0.2s var(--ease-pop);
+}
+.btn.small > .ic:first-child, .btn.small .ictext > .ic:first-child { width: 1.35em; height: 1.35em; }
+.btn:hover:not(:disabled) > .ic:first-child, .btn:hover:not(:disabled) .ictext > .ic:first-child { transform: scale(1.18) rotate(-8deg); }
+.btn:has(> .ic:only-child) { width: 2.3em; height: 2.3em; padding: 0; border-radius: 50%; flex: none; }
+.btn:has(> .ic:only-child) > .ic { margin: 0; width: 1.2em; height: 1.2em; }
+@media (prefers-reduced-motion: reduce) {
+  .btn:hover > .ic:first-child, .btn:hover .ictext > .ic:first-child { transform: none; }
+}

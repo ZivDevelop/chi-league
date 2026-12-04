@@ -2,6 +2,7 @@
  * Builds an online match from the host's seat plan. Every machine runs this on
  * the same MatchStart, so teams, benders and bots come out identical.
  */
+import type { Loadout } from '@/data/elements';
 import { makeBender, makeTeam } from '@/league/generate';
 import { LeagueMatch } from '@/league/match';
 import type { Bender, Team } from '@/league/types';
@@ -21,12 +22,14 @@ export const buildOnlineMatch = (start: MatchStart): OnlineMatch => {
   // Two clubs in the same colours would be hard to tell apart.
   for (let n = 0; n < 20 && teams[1].colors.primary === teams[0].colors.primary; n++) teams[1] = makeTeam(rng, 'net-away', used);
   const lineups: [Bender[], Bender[]] = [[], []];
+  const customLoadouts = new Map<string, Loadout>();
   start.seats.forEach((s, seat) => {
     const b = makeBender(rng, `net-${seat}`, { element: s.element, base: LEVEL, spread: 0, age: 24 });
     // No luck of the draw online: quirks and graded traits would hand someone a free edge.
     b.quirks = [];
     b.traits = [];
     if (s.name) { b.name = s.name; b.nickname = s.name; }
+    if (s.peer && s.loadout) customLoadouts.set(b.id, s.loadout);
     const team = s.team ?? (seat < 3 ? 0 : 1);
     lineups[team].push(b);
     teams[team].roster.push(b.id);
@@ -37,6 +40,7 @@ export const buildOnlineMatch = (start: MatchStart): OnlineMatch => {
     away: { team: teams[1], lineup: lineups[1] },
     seed: start.seed,
     humanSeats,
+    customLoadouts,
   });
   return { match, teams };
 };

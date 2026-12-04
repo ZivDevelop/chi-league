@@ -82,7 +82,75 @@ export const VO_LINES: Record<string, string> = {
   pre_favorites: 'are the big FAVORITES tonight!', pre_underdog: 'Nobody gives them a CHANCE! I LOVE it!',
   pre_tossup: 'On paper? This one is a COIN FLIP!',
   pre_zones: 'Benders, take your ZONES!',
+  ...NEW_LINES_PBP(),
+  ...NEW_LINES_COLOR(),
 };
+
+/**
+ * Second recording session (one take each, kept under a 3,500 character budget;
+ * see tools/vo-check.ts). Whole sentences with no names in them, so the common
+ * moments can be called in one breath instead of stitched from pieces.
+ */
+function NEW_LINES_PBP(): Record<string, string> {
+  return {
+    // Whole-sentence calls.
+    w_out1: "And they're OUT! Into the drink!", w_out2: 'Ring-out! GOODBYE!', w_out3: 'Over the edge and into the WATER!',
+    w_out4: 'SPLASHDOWN! See you next round!', w_out5: "That's a ring-out, folks!",
+    w_hit1: 'What a HIT! Right on the button!', w_hit2: 'BOOM! Felt that one up here!', w_hit3: "Oh, that one's gonna leave a MARK!",
+    w_hit4: 'Clean shot, right down the middle!', w_combo: "They're stringing a COMBO together!",
+    w_parry1: 'Turned it right back! What timing!', w_parry2: 'Read it like a BOOK!',
+    w_block1: 'Guard is UP! Nothing gets through!', w_block2: 'Shrugged that right off!',
+    w_ult1: 'Here comes the BIG one!', w_ult2: "They're charging the ULTIMATE!",
+    w_ultland1: 'The ultimate CONNECTS! Devastating!', w_ultland2: 'Full power, direct HIT!', w_ultmiss: 'The ultimate goes WIDE! What a waste!',
+    w_save1: 'Hanging on by their FINGERNAILS!', w_save2: 'Saved it at the very last second!',
+    w_zone2: 'Pushed back to zone two!', w_zone2b: 'Losing ground! Back they go!', w_push3: 'Back to zone three! On the edge!',
+    w_round1: 'And that is the ROUND!', w_round_rout: "Round over, and it wasn't even CLOSE!", w_round_close: 'By the skin of their TEETH! What a round!',
+    // Moments that had no voice.
+    first_blood1: 'FIRST BLOOD!', first_blood2: 'And we have our first knockout!',
+    ko1: 'Down they go! Out cold!', ko2: 'Knocked OUT! Lights out!', ko3: "That's a knockout! They are DONE!",
+    match_point1: "MATCH POINT! One more round!", match_point2: 'This is it. Match point!',
+    surge_spent: 'The surge is GONE! Running on fumes!', clutch_fail: 'Tried to save it, and NO! Into the water!',
+    rival_sub: 'Fresh legs coming on!', rival_timeout: 'They need to talk this one over!',
+    ot1: 'SUDDEN DEATH! Next push wins it!', ot2: 'Overtime! Nobody wants to blink!',
+    low_hp: 'Hanging on by a THREAD!', rout: 'This is turning into a ROUT!', sweep: 'A clean SWEEP! Not a single round dropped!',
+    comeback_on: "Don't look now, but a COMEBACK is on!", double_out: 'TWO in the water at once! Chaos!',
+    recap_parry: 'What a parry that was earlier!', recap_hit: 'Still thinking about that big hit!',
+    // More takes on the most frequent calls.
+    out4: 'is in the WATER!', out5: 'is all washed up!',
+    sit_2v3b: 'Down a bender! Three against two!', sit_1v2b: 'Last one standing, against TWO!', sit_2v2b: 'Even numbers again! Two apiece!',
+    sit_1v1b: 'One on one! Winner takes the round!', sit_1v3b: 'Alone against THREE! Good luck!',
+    take_round2: 'grab the round! What a performance!', take_round3: 'take it! That round is THEIRS!',
+    go1: 'Here we GO!', go2: 'FIGHT!', ready2: 'Benders, get set...', ten2: 'Ten seconds left! Make it count!',
+  };
+}
+
+/** The co-host: calmer, drier, talks in the gaps. Every id starts with `c_`. */
+function NEW_LINES_COLOR(): Record<string, string> {
+  return {
+    // Reactions after a big call.
+    c_wow: 'Wow. Just wow.', c_ouch: 'Oof. I felt that from here.', c_told: "I told you! Didn't I tell you?",
+    c_textbook: 'Textbook. Absolutely textbook.', c_noway: 'No way. No WAY!', c_mistake: 'Big mistake. Huge.',
+    c_brutal: 'That is just brutal.', c_love: 'Oh, I love that. I LOVE that.', c_cold: 'Ice cold. Not even blinking.',
+    c_hurt: "That's gonna hurt in the morning.", c_laugh: 'Ha! Unreal!', c_towel: 'Hope they packed a towel!',
+    c_agree: 'You got that right!', c_yeah: 'Oh, absolutely!',
+    // Dead air.
+    c_b_footwork: "Watch the footwork. Rounds are won there.", c_b_chi: "Somebody's sitting on a lot of chi.",
+    c_b_patient: 'Both sides being real patient right now.', c_b_edge: 'Nobody wants to be near that edge.',
+    c_b_zones: "It's all about holding the middle.", c_b_crowd: 'Listen to this crowd! They want more!',
+    c_b_hot: 'Is it just me, or is it hot in here?', c_b_move: "Somebody's gotta make a move soon.",
+    c_b_cabbage: 'Who threw a cabbage? Seriously?', c_b_legs: 'You can see the legs getting heavy now.',
+    // Round breaks.
+    c_rb_momentum: "Momentum's all one way right now.", c_rb_adjust: 'They need to adjust, and fast.',
+    c_rb_close: 'Could have gone either way.', c_rb_control: 'Total control. Nothing to fix there.',
+    c_rb_shake: "Shake it off. Next round's a new round.", c_rb_ult: 'Saving those ultimates is gonna matter.',
+    // After the match.
+    c_end_win: 'What a performance. They earned that.', c_end_upset: 'Nobody saw that coming. Nobody!',
+    c_end_close: 'Instant classic. I need to sit down.', c_end_rout: 'Over early. Total domination.',
+    // Looking back in a quiet moment.
+    c_rc_parry: "Still can't believe that parry.", c_rc_hit: 'That big hit earlier changed everything.',
+    c_rc_save: 'That edge save earlier? Unreal.',
+  };
+}
 
 function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, '');
@@ -97,29 +165,82 @@ export const benderClip = (mascot: string, side: 0 | 1, e: ElementId): Clip =>
   `bn_${MASCOT_CLIPS[mascot] ? slug(mascot) : side === 0 ? 'home' : 'away'}_${e}`;
 
 /**
- * Plays chained clips through WebAudio. Lines queue; a new call with higher
- * priority cuts a stale queue so the voice stays on top of the action.
+ * The broadcast booth: two voices sharing one mic. The play-by-play announcer
+ * calls the action; the co-host (clip ids starting `c_`) reacts in the gaps.
+ *
+ * How a call reaches the air:
+ *  - Calls made within one short window are MERGED: the best one leads and any
+ *    result or follow-up rides on after it, so a fall, the ring-out numbers and
+ *    the round result come out as one sentence instead of three fighting calls.
+ *  - Nothing is cut mid-word. A bigger call waits for the clip on air to end
+ *    and takes over from there; only a much bigger call (two levels up) with a
+ *    long clip still to go cuts in, and then with a short fade.
+ *  - `follow` calls chain on to the line on air ("[X is OUT!] [ONE versus THREE!]").
+ *  - Everything else waits in a small queue and goes stale after its `ttl`, since
+ *    a late call about something that already happened sounds wrong.
  */
+export interface SayOptions {
+  /** 1 chatter, 2 plays, 3 knockouts and results, 4 the numbers and big swings, 5 must-air moments. */
+  pri?: number;
+  /** Seconds the call may wait for the mic before it is dropped. */
+  ttl?: number;
+  /** Chain on to the line on air rather than compete with it. */
+  follow?: boolean;
+}
+
+export type CommentaryMode = 'full' | 'solo' | 'off';
+
 /** The voice sits well above music and crowd. */
 const ANNOUNCER_BOOST = 2.2;
+/** How long calls are gathered before the best of them goes on air. */
+const MERGE_WINDOW = 0.06;
+/** Clips are trimmed to a short tail; joins inside one speaker overlap that tail. */
+const JOIN_OVERLAP = 0.03;
+/** A breath between the two voices handing over. */
+const HANDOVER_GAP = 0.18;
+const DEFAULT_TTL = (pri: number) => (pri <= 1 ? 1.2 : pri === 2 ? 2 : 3.5);
+
+interface Call { clips: Clip[]; pri: number; ttl: number; follow: boolean; at: number; retried?: boolean }
+interface Part { src: AudioBufferSourceNode; gain: GainNode; start: number; end: number; color: boolean }
+
+export const isColor = (c: Clip): boolean => c.startsWith('c_');
+
+const DEBUG = typeof location !== 'undefined' && /[?&]vo=debug\b/.test(location.search);
 
 export class Announcer {
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
+  private pans: { pbp: StereoPannerNode; color: StereoPannerNode } | null = null;
   private readonly buffers = new Map<string, AudioBuffer | null>();
   private readonly loading = new Map<string, Promise<AudioBuffer | null>>();
-  private queue: { clips: Clip[]; priority: number; at: number }[] = [];
+  private queue: Call[] = [];
+  private pending: Call[] = [];
+  private pendingTimer = 0;
+  private parts: Part[] = [];
   private busyUntil = 0;
-  private speaking: AudioBufferSourceNode[] = [];
-  private currentPriority = 0;
+  private currentPri = 0;
+  private nextTimer = 0;
   private volume = 0.9;
-  enabled = true;
+  private speaking = false;
+  mode: CommentaryMode = 'full';
+  /** Told when the booth starts and stops talking (the music ducks under it). */
+  onSpeaking: ((on: boolean) => void) | null = null;
+  /** Per outcome counts, for `?vo=debug` and the tools. */
+  readonly stats: Record<string, number> = { said: 0, merged: 0, followed: 0, queued: 0, stale: 0, dropped: 0, cut: 0, takeover: 0, handover: 0 };
 
   constructor(private readonly base = './audio/vo/') {}
+
+  get enabled(): boolean { return this.mode !== 'off'; }
+  set enabled(on: boolean) { this.mode = on ? (this.mode === 'off' ? 'full' : this.mode) : 'off'; }
 
   setVolume(v: number): void {
     this.volume = v;
     if (this.gain) this.gain.gain.value = v * ANNOUNCER_BOOST;
+  }
+
+  setMode(mode: CommentaryMode): void {
+    this.mode = mode;
+    if (mode === 'off') this.stop(true);
   }
 
   /** Fetches and decodes every clip up front so calls are instant. */
@@ -127,72 +248,193 @@ export class Announcer {
     for (const id of Object.keys(VO_LINES)) void this.load(id);
   }
 
-  /**
-   * Queue a call. Priority: 1 chatter, 2 plays, 3 ring-outs/round results,
-   * 4 the numbers after a ring-out. A call that outranks the one being spoken
-   * cuts it off; chatter is dropped while the voice is busy; anything queued
-   * goes stale after ~0.9s (round results after 2.5s), since a late call
-   * about something that already happened sounds wrong.
-   */
-  say(clips: Clip[], priority = 1): void {
+  /** False once a clip is known to have no recording, or the co-host is muted (so callers can pick another). */
+  has(id: Clip): boolean {
+    if (this.mode === 'solo' && isColor(id)) return false;
+    return this.buffers.get(id) !== null;
+  }
+
+  /** Priority of the line on air (0 when quiet). */
+  get onAir(): number { return this.speakingNow() ? this.currentPri : 0; }
+
+  /** Queue a call. `opts` may be a bare priority, as before. */
+  say(clips: Clip[], opts: SayOptions | number = {}): void {
     if (!this.enabled) return;
     const ctx = this.audio();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    if (now < this.busyUntil) {
-      if (priority > this.currentPriority) { this.stop(); this.queue = []; }
-      else if (priority <= 1) return;
-      else { this.queue = this.queue.filter((q) => q.priority > priority); this.queue.push({ clips, priority, at: now }); return; }
-    }
-    void this.play(clips, priority);
+    const o = typeof opts === 'number' ? { pri: opts } : opts;
+    const pri = o.pri ?? 1;
+    const list = this.mode === 'solo' ? clips.filter((c) => !isColor(c)) : clips;
+    if (!list.length) return;
+    this.pending.push({ clips: list, pri, ttl: o.ttl ?? DEFAULT_TTL(pri), follow: !!o.follow, at: ctx.currentTime });
+    if (!this.pendingTimer) this.pendingTimer = window.setTimeout(() => this.flush(), MERGE_WINDOW * 1000);
   }
 
-  stop(): void {
-    for (const s of this.speaking) { try { s.stop(); } catch { /* already done */ } }
-    this.speaking = [];
-    this.busyUntil = 0;
+  /** Silence the booth. With `fade`, the line on air dips out over a moment instead of clicking off. */
+  stop(fade = false): void {
+    clearTimeout(this.pendingTimer); this.pendingTimer = 0; this.pending = [];
+    this.queue = [];
+    this.cut(fade ? 0.15 : 0.01);
   }
 
   /** Seconds since the voice last finished speaking (0 while speaking). */
   idleFor(): number {
-    if (!this.ctx) return 0;
+    if (!this.ctx) return 999;
     return Math.max(0, this.ctx.currentTime - this.busyUntil);
   }
 
+  /** Let the line on air finish, then go quiet. */
   dispose(): void {
-    this.stop();
+    clearTimeout(this.pendingTimer); this.pendingTimer = 0; this.pending = [];
     this.queue = [];
+    if (DEBUG) console.info('[vo] match stats', { ...this.stats });
   }
 
-  private async play(clips: Clip[], priority: number): Promise<void> {
-    const ctx = this.audio()!;
-    const buffers = await Promise.all(clips.map((c) => this.load(c)));
-    const parts = buffers.filter((b): b is AudioBuffer => !!b);
-    if (!parts.length) return;
-    this.currentPriority = priority;
-    let t = Math.max(ctx.currentTime + 0.02, this.busyUntil);
-    for (const b of parts) {
+  // ------------------------------------------------------------ scheduling --
+
+  private flush(): void {
+    this.pendingTimer = 0;
+    const batch = this.pending.sort((a, b) => b.pri - a.pri);
+    this.pending = [];
+    if (!batch.length) return;
+    // The best call leads; follow-ups and results ride along behind it, the rest compete as usual.
+    const lead = { ...batch[0], clips: [...batch[0].clips] };
+    const rest: Call[] = [];
+    for (const c of batch.slice(1)) {
+      if ((c.follow || c.pri >= 3) && lead.clips.length + c.clips.length <= 6) { lead.clips.push(...c.clips); this.stats.merged++; this.log('merged', c); }
+      else rest.push(c);
+    }
+    this.offer(lead);
+    for (const c of rest) this.offer(c);
+  }
+
+  private offer(c: Call): void {
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    if (!this.speakingNow()) { this.play(c, now); return; }
+    // Chain on to the line on air.
+    if (c.follow && this.busyUntil - now < c.ttl) { this.stats.followed++; this.log('follow', c); this.play(c, this.busyUntil, true); return; }
+    if (c.pri > this.currentPri) {
+      const onAir = this.parts.find((p) => p.start <= now + 0.01 && p.end > now);
+      const left = onAir ? onAir.end - now : 0;
+      if (c.pri >= this.currentPri + 2 && left > 0.7) {
+        // Much bigger news with a long clip still going: dip it out and take the mic.
+        this.stats.cut++; this.log('cut-in', c);
+        this.cut(0.08);
+        this.play(c, now + 0.08);
+        return;
+      }
+      // Bigger news: let the clip on air land, drop the rest of that line, then take over.
+      const at = onAir ? onAir.end - JOIN_OVERLAP : now;
+      this.dropAfter(at);
+      this.stats.takeover++; this.log('takeover', c);
+      this.play(c, Math.max(now, at));
+      return;
+    }
+    if (c.pri <= 1 && this.queue.some((q) => q.pri > 1)) { this.stats.dropped++; this.log('dropped', c); return; }
+    this.queue.push(c);
+    this.queue.sort((a, b) => b.pri - a.pri || a.at - b.at);
+    for (const d of this.queue.splice(3)) { this.stats.dropped++; this.log('dropped', d); }
+    this.stats.queued++; this.log('queued', c);
+  }
+
+  /**
+   * Books a call on air from `at`. Clips are normally preloaded, so this runs
+   * synchronously; one still loading is skipped rather than stalling the line.
+   */
+  private play(c: Call, at: number, append = false): void {
+    const ctx = this.ctx!;
+    const parts = c.clips.map((id) => ({ id, b: this.buffers.get(id) })).filter((p): p is { id: string; b: AudioBuffer } => !!p.b);
+    const missing = c.clips.filter((id) => !this.buffers.has(id));
+    if (missing.length && !c.retried) {
+      // Not decoded yet (the very first calls of a session): wait for it once, then go.
+      void Promise.all(missing.map((id) => this.load(id))).then(() => this.offer({ ...c, retried: true }));
+      return;
+    }
+    if (!parts.length) { this.log('silent', c); return; }
+    let t = Math.max(ctx.currentTime + 0.02, at);
+    if (append) t = Math.max(t, this.busyUntil - JOIN_OVERLAP);
+    this.currentPri = append ? Math.max(this.currentPri, c.pri) : c.pri;
+    let prev: boolean | null = append ? (this.parts[this.parts.length - 1]?.color ?? null) : null;
+    for (const { id, b } of parts) {
+      const color = isColor(id);
+      // Handing the mic to the other voice gets a breath; one speaker runs straight on.
+      if (prev !== null && prev !== color) { t += HANDOVER_GAP + JOIN_OVERLAP; this.stats.handover++; }
       const src = ctx.createBufferSource();
       src.buffer = b;
-      src.connect(this.gain!);
+      const g = ctx.createGain();
+      src.connect(g).connect(color ? this.pans!.color : this.pans!.pbp);
       src.start(t);
-      this.speaking.push(src);
-      src.onended = () => { this.speaking = this.speaking.filter((s) => s !== src); };
-      // Clips are trimmed tight, so a small gap reads as natural phrasing.
-      t += b.duration + 0.02;
+      const part: Part = { src, gain: g, start: t, end: t + b.duration, color };
+      this.parts.push(part);
+      src.onended = () => { this.parts = this.parts.filter((p) => p !== part); };
+      t += b.duration - JOIN_OVERLAP;
+      prev = color;
     }
-    this.busyUntil = t;
-    setTimeout(() => this.next(), Math.max(0, (t - ctx.currentTime) * 1000) + 20);
+    this.busyUntil = t + JOIN_OVERLAP;
+    this.stats.said++;
+    this.log(append ? 'chained' : 'said', c);
+    this.setSpeaking(true);
+    this.armNext();
+  }
+
+  private armNext(): void {
+    const ctx = this.ctx!;
+    clearTimeout(this.nextTimer);
+    this.nextTimer = window.setTimeout(() => this.next(), Math.max(0, (this.busyUntil - ctx.currentTime) * 1000) + 15);
   }
 
   private next(): void {
     const ctx = this.ctx;
-    if (!ctx || ctx.currentTime < this.busyUntil - 0.01) return;
-    this.currentPriority = 0;
-    const fresh = this.queue.filter((q) => ctx.currentTime - q.at < (q.priority >= 3 ? 2.5 : 0.9));
+    if (!ctx) return;
+    if (ctx.currentTime < this.busyUntil - 0.01) { this.armNext(); return; }
+    this.currentPri = 0;
+    const now = ctx.currentTime;
+    const fresh = this.queue.filter((q) => now - q.at < q.ttl);
+    for (const s of this.queue) if (!fresh.includes(s)) { this.stats.stale++; this.log('stale', s); }
     this.queue = [];
-    const q = fresh.sort((a, b) => b.priority - a.priority)[0];
-    if (q) void this.play(q.clips, q.priority);
+    if (fresh[0]) { this.play(fresh[0], now); return; }
+    this.setSpeaking(false);
+  }
+
+  /** Stop every clip booked to start at or after `t`; the one on air keeps going. */
+  private dropAfter(t: number): void {
+    for (const p of this.parts) if (p.start >= t - 0.005) { try { p.src.stop(); } catch { /* not started */ } }
+    this.parts = this.parts.filter((p) => p.start < t - 0.005);
+    this.busyUntil = Math.min(this.busyUntil, t + JOIN_OVERLAP);
+  }
+
+  /** Fade out whatever is on air over `fade` seconds and clear the booking. */
+  private cut(fade: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const p of this.parts) {
+      try {
+        if (p.start > now) { p.src.stop(); continue; }
+        p.gain.gain.setValueAtTime(p.gain.gain.value, now);
+        p.gain.gain.linearRampToValueAtTime(0.0001, now + fade);
+        p.src.stop(now + fade + 0.01);
+      } catch { /* already done */ }
+    }
+    this.parts = [];
+    this.busyUntil = Math.min(this.busyUntil, now + fade);
+    this.currentPri = 0;
+    this.armNext();
+  }
+
+  private speakingNow(): boolean {
+    return !!this.ctx && this.ctx.currentTime < this.busyUntil - 0.01;
+  }
+
+  private setSpeaking(on: boolean): void {
+    if (on === this.speaking) return;
+    this.speaking = on;
+    this.onSpeaking?.(on);
+  }
+
+  private log(what: string, c: Call): void {
+    if (DEBUG) console.debug(`[vo] ${what.padEnd(8)} p${c.pri} ${c.clips.join(' + ')}`);
   }
 
   private audio(): AudioContext | null {
@@ -201,6 +443,11 @@ export class Announcer {
         this.ctx = new AudioContext();
         this.gain = this.ctx.createGain();
         this.gain.gain.value = this.volume * ANNOUNCER_BOOST;
+        // Two seats in the booth: the caller a touch left, the co-host a touch right.
+        const pbp = this.ctx.createStereoPanner(); pbp.pan.value = -0.12;
+        const color = this.ctx.createStereoPanner(); color.pan.value = 0.18;
+        pbp.connect(this.gain); color.connect(this.gain);
+        this.pans = { pbp, color };
         // A limiter keeps the boosted voice loud without clipping on the screams.
         const limiter = this.ctx.createDynamicsCompressor();
         limiter.threshold.value = -10; limiter.ratio.value = 12; limiter.attack.value = 0.003; limiter.release.value = 0.15;
@@ -227,5 +474,5 @@ export class Announcer {
   }
 }
 
-/** One voice for the whole session. */
+/** One booth for the whole session. */
 export const announcer = new Announcer();
