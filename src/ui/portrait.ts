@@ -235,7 +235,7 @@ export const portrait = (b: Bender, colors: TeamColors, opts: { size?: number; m
   const props: string[] = [];
   if (q('cabbage')) props.push(`<g transform="translate(${hairStyle === 7 ? 58 : 56} ${hairStyle === 7 ? 9 : 19}) rotate(-15)"><ellipse rx="7.5" ry="5" fill="#8fd35a" stroke="#4e8c2c" stroke-width="1"/><path d="M-6 0 q6 -3 12 0 M0 -4.5 v9" stroke="#4e8c2c" stroke-width=".8" fill="none"/></g>`);
   if (q('snacker')) props.push(`<circle cx="44" cy="${my + 5}" r=".9" fill="#d9a35b"/><circle cx="56" cy="${my + 6}" r="1.1" fill="#d9a35b"/><circle cx="53" cy="${my + 8}" r=".7" fill="#d9a35b"/><circle cx="41" cy="${my + 2}" r=".8" fill="#d9a35b"/>`);
-  if (q('lazy')) props.push(`<text x="72" y="26" font-family="'Lilita One', sans-serif" font-size="9" fill="#fff" opacity=".85">z</text><text x="79" y="18" font-family="'Lilita One', sans-serif" font-size="12" fill="#fff" opacity=".85">Z</text>`);
+  if (q('lazy')) props.push(`<text x="72" y="26" font-family="Inter, sans-serif" font-weight="800" font-size="9" fill="#fff" opacity=".85">z</text><text x="79" y="18" font-family="Inter, sans-serif" font-weight="800" font-size="12" fill="#fff" opacity=".85">Z</text>`);
   if (q('nervous')) props.push(`<path d="M${50 + rx - 2} 36 q-3 5 0 7 q3 -2 0 -7z" fill="#7cc8ff" stroke="#fff" stroke-width=".6"/>`);
   if (q('hothead')) props.push(`<path d="M${50 - rx - 4} 26 q-3 -4 0 -7 q3 -3 0 -7 M${50 + rx + 4} 26 q3 -4 0 -7 q-3 -3 0 -7" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7"/><path d="M${50 + 8} 36 l2 2 -2 2 2 2" stroke="#d6453a" stroke-width="1.2" fill="none"/>`);
   if (q('showboat')) props.push(`<path d="M18 22 l1.6 3.6 3.6 1.6 -3.6 1.6 -1.6 3.6 -1.6 -3.6 -3.6 -1.6 3.6 -1.6z" fill="#fff8b0"/><path d="M82 30 l1.2 2.6 2.6 1.2 -2.6 1.2 -1.2 2.6 -1.2 -2.6 -2.6 -1.2 2.6 -1.2z" fill="#fff8b0"/>`);
@@ -330,10 +330,10 @@ export const crest = (name: string, colors: TeamColors, size = 40): string => {
   const logo = mascotLogo(name);
   const emblem = logo
     ? `<svg x="10" y="10" width="28" height="28" viewBox="0 0 40 40">${logo}</svg>`
-    : `<text x="24" y="31.5" text-anchor="middle" font-family="'Lilita One', 'Arial Black', sans-serif" font-size="18" fill="#fff" stroke="${dark}" stroke-width="1.2" paint-order="stroke">${(name.trim()[0] ?? '?').toUpperCase()}</text>`;
+    : `<text x="24" y="31.5" text-anchor="middle" font-family="Inter, 'Arial Black', sans-serif" font-weight="800" font-size="18" fill="#fff" stroke="${dark}" stroke-width="1.2" paint-order="stroke">${(name.trim()[0] ?? '?').toUpperCase()}</text>`;
   const ribbon = big
     ? `<path d="M5 40 H43 L40 44.5 L43 49 H5 L8 44.5 Z" fill="${dark}" stroke="${colors.trim}" stroke-width="1"/>
-<text x="24" y="47.2" text-anchor="middle" font-family="'Lilita One', 'Arial Black', sans-serif" font-size="6.4" letter-spacing=".8" fill="${colors.trim}">${crestInitials(name).replace(/[^A-Z0-9]/g, '')}</text>`
+<text x="24" y="47.2" text-anchor="middle" font-family="Inter, 'Arial Black', sans-serif" font-weight="800" font-size="6.4" letter-spacing=".8" fill="${colors.trim}">${crestInitials(name).replace(/[^A-Z0-9]/g, '')}</text>`
     : '';
   const star = big ? `<path d="M24 4.2l1.2 2.5 2.7.3-2 1.9.5 2.7-2.4-1.3-2.4 1.3.5-2.7-2-1.9 2.7-.3z" fill="${colors.trim}"/>` : '';
   return `<svg class="crest" viewBox="0 0 48 54" width="${size}" height="${size * 1.125}" aria-hidden="true">

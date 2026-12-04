@@ -52,7 +52,7 @@ const BAD: Record<string, (f: Flair, g: HeadGeometry) => string> = {
     ring(3 + f.level, g.rx - 2, (x, y, i) => (i % 2 && f.variant > 1 ? `<circle cx="${n(x)}" cy="${n(y)}" r="1.8" fill="${f.tint}"/>` : star(x, y, 3, '#ffd43b')))),
   dunce: (f, g) => {
     const h = 20 + f.level * 3;
-    return `<g transform="rotate(${f.variant % 2 ? 10 : -10} 50 ${g.top + 2})"><path d="M41 ${g.top + 3} L50 ${g.top - h} L59 ${g.top + 3}z" fill="#f8f9fa" stroke="#ced4da" stroke-width=".8"/><path d="M42.6 ${g.top - 1} L57.4 ${g.top - 1} L56.3 ${g.top - 4} L43.7 ${g.top - 4}z" fill="${f.tint}"/><text x="50" y="${g.top - 7}" text-anchor="middle" font-family="'Lilita One', sans-serif" font-size="7" fill="#495057">D</text></g>`;
+    return `<g transform="rotate(${f.variant % 2 ? 10 : -10} 50 ${g.top + 2})"><path d="M41 ${g.top + 3} L50 ${g.top - h} L59 ${g.top + 3}z" fill="#f8f9fa" stroke="#ced4da" stroke-width=".8"/><path d="M42.6 ${g.top - 1} L57.4 ${g.top - 1} L56.3 ${g.top - 4} L43.7 ${g.top - 4}z" fill="${f.tint}"/><text x="50" y="${g.top - 7}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="7" fill="#495057">D</text></g>`;
   },
   bandage: (f, g) => {
     const x = 50 + (f.variant % 2 ? 7 : -7);
@@ -80,7 +80,7 @@ const BAD: Record<string, (f: Flair, g: HeadGeometry) => string> = {
     return xs.map(line).join('') + (f.level === 2 ? `<circle cx="70" cy="${g.top - 2}" r="1.3" fill="#1b1512"/>` : '');
   },
   question: (f, g) => orbit(50, g.top - 2, 0.42, 3 + f.variant * 0.4, f.phase,
-    ring(2 + f.level, g.rx - 1, (x, y, i) => `<text x="${n(x)}" y="${n(y + 3)}" text-anchor="middle" font-family="'Lilita One', sans-serif" font-size="${8 + (i % 2) * 2}" fill="${i % 2 ? f.tint : '#fff'}" stroke="#343a40" stroke-width=".5">?</text>`)),
+    ring(2 + f.level, g.rx - 1, (x, y, i) => `<text x="${n(x)}" y="${n(y + 3)}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="${8 + (i % 2) * 2}" fill="${i % 2 ? f.tint : '#fff'}" stroke="#343a40" stroke-width=".5">?</text>`)),
   sock: (f, g) => {
     const y = g.top;
     const stripes = f.variant % 2 ? `<path d="M41 ${y - 3} h13 M41.5 ${y - 7} h12.5" stroke="#fff" stroke-width="1.6"/>` : '';

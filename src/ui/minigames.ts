@@ -257,7 +257,7 @@ const target = (): Logic => {
       for (const p of pops) {
         g.globalAlpha = 1 - p.t / 0.6;
         g.fillStyle = '#ffcf4a';
-        g.font = "28px 'Lilita One', sans-serif";
+        g.font = "800 28px Inter, sans-serif";
         g.textAlign = 'center';
         g.fillText(`+${p.pts}`, p.x, p.y - p.t * 60);
         g.globalAlpha = 1;
@@ -319,13 +319,13 @@ const meditate = (): Logic => {
       g.lineWidth = 3;
       g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
       g.fillStyle = '#fff';
-      g.font = "22px 'Lilita One', sans-serif";
+      g.font = "800 22px Inter, sans-serif";
       g.textAlign = 'center';
       g.fillText(r < 95 ? 'breathe in…' : 'breathe out…', cx, cy + 8);
       if (lastT >= 0 && c.t - lastT < 0.7) {
         g.globalAlpha = 1 - (c.t - lastT) / 0.7;
         g.fillStyle = last === 'Perfect!' ? '#ffcf4a' : last === 'Missed' || last === 'Off-beat' ? '#ff5d6c' : '#5be08b';
-        g.font = "34px 'Lilita One', sans-serif";
+        g.font = "800 34px Inter, sans-serif";
         g.fillText(last, cx, 50);
         g.globalAlpha = 1;
       }
@@ -382,7 +382,7 @@ const furnace = (): Logic => {
       for (const e of embers) { g.globalAlpha = Math.max(0, e.life); g.fillRect(e.x, e.y, 3, 3); }
       g.globalAlpha = 1;
       g.fillStyle = '#3a2d55'; g.fillRect(cx - 90, base, 180, 14);
-      g.fillStyle = ok ? '#5be08b' : '#ff5d6c'; g.font = "26px 'Lilita One', sans-serif"; g.textAlign = 'center';
+      g.fillStyle = ok ? '#5be08b' : '#ff5d6c'; g.font = "800 26px Inter, sans-serif"; g.textAlign = 'center';
       g.fillText(ok ? 'In the zone!' : heat > b ? 'Too hot!' : 'Too cold!', cx, 44);
     },
     score: () => (total ? Math.min(1, (inside / total) * 1.15) : 0),
@@ -489,7 +489,7 @@ const stomp = (): Logic => {
     tap(c) { hit(Math.max(0, Math.min(2, Math.round((c.px - W / 2) / 150) + 1)), c.t); },
     draw(c) {
       const g = c.g;
-      g.font = "20px 'Lilita One', sans-serif"; g.textAlign = 'center';
+      g.font = "800 20px Inter, sans-serif"; g.textAlign = 'center';
       for (let i = 0; i < 3; i++) {
         g.fillStyle = 'rgba(255,255,255,.05)'; g.fillRect(laneX(i) - 60, 0, 120, H);
         g.fillStyle = '#ffcf4a'; g.fillText('ASD'[i], laneX(i), H - 20);
@@ -502,7 +502,7 @@ const stomp = (): Logic => {
         g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(x - 30, s.y - 16, 30, 8);
         g.strokeStyle = c.color; g.lineWidth = 2; g.strokeRect(x - 38, s.y - 22, 76, 44);
       }
-      g.font = "26px 'Lilita One', sans-serif";
+      g.font = "800 26px Inter, sans-serif";
       for (const f of fx) {
         const k = (c.t - f.t) / 0.6;
         g.globalAlpha = Math.max(0, 1 - k);

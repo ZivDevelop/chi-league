@@ -31,6 +31,7 @@ import { buildPreview } from '@/league/preview';
 import { QUIRKS, benderOvr, effectiveStats, knownMoves, movesOf, ovr, synergiesOf, tierOf } from '@/league/ratings';
 import { skillName } from '@/ai/tiers';
 import { deleteCareer, loadCareer, loadSettings, saveCareer, saveSettings, type Settings } from '@/league/save';
+import { teamHighlight } from '@/render/team-aura';
 import { STAT_IDS, STAT_LABEL, STAT_SHORT, type Bender, type Career, type Fixture, type Prospect, type Team, type TeamColors } from '@/league/types';
 import { bar, confetti, countUp, esc, fmt, h, modal, toast, wait } from './dom';
 import { gradeOf, playDrill } from './minigames';
@@ -413,6 +414,11 @@ export class App {
       onclick: () => { s.difficulty = v; saveSettings(s); ui.soft(); drawDiff(); },
     }, label)));
     drawDiff();
+    const team = h('div.seg');
+    const drawTeam = () => team.replaceChildren(...([['Red / blue', 'standard'], ['Orange / blue (colour-blind)', 'colorblind'], ['Off', 'off']] as const).map(([label, v]) => h(`button${(s.teamHighlight ?? 'standard') === v ? '.on' : ''}`, {
+      onclick: () => { s.teamHighlight = v; saveSettings(s); teamHighlight(true); ui.soft(); drawTeam(); },
+    }, label)));
+    drawTeam();
     const close = modal(h('div', null,
       h('h2', null, '⚙️ Settings'),
       h('div.field', null, h('label', null, 'Text size'), text),
@@ -420,6 +426,8 @@ export class App {
         h('p.field-note', null, 'How sharp rival benders are when you play a match yourself. Their stats never change, only how fast they react and aim.')),
       h('div.field', null, h('label', null, 'Volume'), h('div.row', null, vol, volOut)),
       h('div.field', null, h('label', null, 'Mouse sensitivity (play mode)'), h('div.row', null, sens, sensOut)),
+      h('div.field', null, h('label', null, 'Team colours in matches'), team,
+        h('p.field-note', null, 'A glow, a foot ring and name plates show who is on your side and who is a rival, whatever kits they wear. Applies from the next match.')),
       h('div.field', null, h('label', null, 'Default watch speed'), speed),
       h('div.field', null, h('label', null, 'Pre-match show'), show),
       h('div.field', null, h('label', null, 'Lobby music'), music),

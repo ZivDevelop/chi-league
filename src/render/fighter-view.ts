@@ -34,6 +34,7 @@ import {
 } from './poses';
 import { buildRig, type Rig } from './rig';
 import { requestSkinnedAssets, skinnedEnabled, skinnedReady, SkinnedBody } from './skinned-body';
+import { TeamAura } from './team-aura';
 
 /** Weight on the rear leg: the load before a strike (right hand leading). */
 const WEIGHT_BACK: Pose = { hipL: [0.32, 0, 0.12], kneeL: [-0.3, 0, 0], hipR: [0.42, 0, -0.14], kneeR: [-1.05, 0, 0] };
@@ -55,6 +56,8 @@ const WHITE = new THREE.Color(0xffffff);
  */
 export class FighterView implements LimbSource {
   readonly group = new THREE.Group();
+  /** Ally/enemy rim and foot ring; the match view sets the relation. */
+  readonly teamAura: TeamAura;
 
   private readonly rig: Rig;
   /** The fighter id this view registered its limbs under (see ./limbs). */
@@ -166,6 +169,7 @@ export class FighterView implements LimbSource {
 
     this.lastX = fighter.pos.x;
     this.lastZ = fighter.pos.z;
+    this.teamAura = new TeamAura(this.group, this.rig.root);
   }
 
   /** A hand or foot in world space, as last posed (see ./limbs). */
@@ -840,6 +844,7 @@ export class FighterView implements LimbSource {
     }
 
     this.aura.position.y = f.y + 0.03;
+    this.teamAura.update(f.y);
     this.aura.rotation.y = elapsed * 0.7;
 
     const auraMat = this.aura.material as THREE.MeshBasicMaterial;
@@ -893,6 +898,7 @@ export class FighterView implements LimbSource {
 
   dispose(): void {
     if (this.limbId >= 0) unregisterLimbs(this.limbId, this);
+    this.teamAura.dispose();
     this.skin?.dispose();
     this.skin = null;
     this.studioClips.forEach(c=>c.dispose());
