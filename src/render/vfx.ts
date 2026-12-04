@@ -12,6 +12,7 @@ import { yawToDir } from '@/sim/vec';
 import { effectsFor, type ChannelFrame, type EffectContext } from './effects';
 import { RibbonTrails } from './effects/ribbon';
 import { HeldElements, LimbTrails } from './effects/held';
+import { ComboVisuals, isComboEvent } from './effects/combos';
 import { fxPool, sharedGeo } from './effects/pool';
 import { decal } from './effects/decals';
 import { celDrops, celHit, celPuffs, speedBurst, starBurst, windup } from './effects/cel';
@@ -74,6 +75,8 @@ export class Vfx implements EffectContext {
   /** The element carried on the casting limb through the wind-up (see effects/held). */
   private readonly held = new HeldElements(this);
   /** Element-coloured smears behind the striking hand or foot. */
+  /** Team-combo marks, calls and reactions (see effects/combos). */
+  private readonly combos = new ComboVisuals(this);
   private readonly limbTrails = new LimbTrails((id, limb, x, y, z, element, width) => this.strikeTrail(id, limb, x, y, z, element, width));
 
   constructor() {
@@ -284,6 +287,8 @@ export class Vfx implements EffectContext {
           break;
 
         default:
+          // The combo system's events, read by shape so this builds with or without it.
+          if (isComboEvent(e as { type: string })) this.combos.consume(world, e as unknown as Parameters<ComboVisuals['consume']>[1]);
           break;
       }
       if(e.type==='beam'&&e.pitch){
@@ -342,6 +347,7 @@ export class Vfx implements EffectContext {
     this.syncFrost(world, elapsed);
     this.syncDashes(world, dt, elapsed);
     this.held.update(world, dt);
+    this.combos.update(world, dt);
     this.limbTrails.update(world, dt);
     this.ageTransients(dt);
     this.ribbons.update(dt);

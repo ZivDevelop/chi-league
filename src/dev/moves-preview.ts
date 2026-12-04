@@ -188,8 +188,9 @@ const shadowStep = () => {
   vfx!.update(w, 1 / TICK_RATE, w.tick / TICK_RATE);
 };
 /** Brings the effects world up to the preview clock. */
+let fxFrozen = false;
 const syncEffects = () => {
-  if (!fxOn) return;
+  if (!fxOn || fxFrozen) return;
   const target = Math.floor(clock);
   if (!shadow || shadowFor !== index || shadow.tick > target) resetShadow();
   while (shadow!.tick < target) {
@@ -288,5 +289,52 @@ if (sheetArg) {
     // &post=<url> hands the PNG to a local receiver, for review outside the browser.
     const post = params.get('post');
     if (post) void fetch(`${post}${post.includes("?") ? "&" : "?"}name=${encodeURIComponent(`${sheetArg.replace(/\W/g, '')}-${at}`)}`, { method: 'POST', body: img.src });
+  })();
+}
+
+/**
+ * Combo sheet: ?combos tiles the team-combo visuals on the dummy: each mark
+ * held on the body, the call, and every reaction a beat after it lands.
+ */
+if (params.has('combos')) {
+  void (async () => {
+    for (let i = 0; i < 600 && !skinnedReady(); i++) await new Promise((r) => setTimeout(r, 50));
+    paused = true; sheetMode = true;
+    let fake = performance.now();
+    const tickFrame = () => { fake += 1000 / 60; frame(fake); };
+    for (let f = 0; f < 4; f++) tickFrame();
+    fxFrozen = true;
+    type Ev = { type: string; [k: string]: unknown };
+    const marks = ['frozen', 'pinned', 'airborne', 'scorched', 'drenched'];
+    const reactions = ['steamBurst', 'shatter', 'skyStrike', 'wildfire', 'scald', 'undertow', 'crush', 'combo'];
+    const shots: { label: string; events: Ev[]; ticks: number }[] = [
+      ...marks.map((kind) => ({ label: `mark: ${kind}`, ticks: 30, events: [{ type: 'mark', fighter: 1, kind, by: 0, until: 1e9, lock: kind === 'frozen' || kind === 'pinned' }] })),
+      { label: 'call', ticks: 10, events: [{ type: 'mark', fighter: 1, kind: 'frozen', by: 0, until: 1e9, lock: true }, { type: 'comboCall', fighter: 0, target: 1, kind: 'frozen', until: 1e9 }] },
+      ...reactions.map((reaction) => ({ label: reaction, ticks: 8, events: [{ type: 'combo', reaction, attacker: 0, target: 1, mult: 1.8, pos: { x: 0, z: DUMMY_Z } }] })),
+    ];
+    const cols = 4, w = 360, h = 300, out = document.createElement('canvas');
+    out.width = w * cols; out.height = h * Math.ceil(shots.length / cols);
+    const g = out.getContext('2d')!;
+    const proj = (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera); return { x: (v.x + 1) / 2 * canvas.width, y: (1 - v.y) / 2 * canvas.height }; };
+    for (let k = 0; k < shots.length; k++) {
+      const s = shots[k];
+      select(index, 0); resetShadow();
+      const w0 = shadow!;
+      vfx!.consume(w0, s.events as unknown as WorldState['events']);
+      for (let t = 0; t < s.ticks; t++) { w0.tick++; vfx!.update(w0, 1 / TICK_RATE, w0.tick / TICK_RATE); }
+      tickFrame();
+      const head = proj(0, 3.6, DUMMY_Z), foot = proj(0, -0.4, DUMMY_Z);
+      const ch = foot.y - head.y, cw = ch * (w / h);
+      g.drawImage(canvas, head.x - cw / 2, head.y, cw, ch, (k % cols) * w, Math.floor(k / cols) * h, w, h);
+      g.fillStyle = '#fff'; g.font = '14px sans-serif';
+      g.fillText(s.label, (k % cols) * w + 6, Math.floor(k / cols) * h + 18);
+    }
+    const img = document.createElement('img');
+    img.id = 'sheet';
+    img.style.cssText = 'position:fixed;inset:0;margin:auto;max-width:100%;max-height:100%;z-index:9;background:#000';
+    img.src = out.toDataURL();
+    document.body.append(img);
+    const post = params.get('post');
+    if (post) void fetch(`${post}${post.includes('?') ? '&' : '?'}name=combos`, { method: 'POST', body: img.src });
   })();
 }
