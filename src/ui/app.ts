@@ -85,7 +85,7 @@ const UNLOCKS: Record<Feature, { week: number; icon: string; name: string; text:
   club: { week: 6, icon: '🏦', name: 'Club', screen: 'club', text: 'Your money, sponsors and facilities. Build a gym or a dojo, but mind the weekly upkeep.' },
   tree: { week: 7, icon: '🌳', name: 'Skill Tree', screen: 'tree', text: 'Mid-season! Spend Skill Points in 🌳 Skills on upgrades that power up the whole club for good. Win +2, loss +1.' },
   finetune: { week: 7, icon: '🎛️', name: 'Tactics fine-tuning', screen: 'tactics', text: 'In 📋 Tactics you can now fine-tune aggression, tempo, targets and more. The defaults are fine.' },
-  drama: { week: 8, icon: '📰', name: 'News & squad life', screen: 'news', text: 'The papers, the Board\'s demands, team talks and squad bonds. Your benders have opinions now, and in a 2–2 decider you pick who duels.' },
+  drama: { week: 8, icon: '📰', name: 'News & squad life', screen: 'news', text: 'The papers, the Board\'s demands, team talks and squad bonds. Your benders have opinions now, and a happy squad plays for each other.' },
 };
 const FEATURE_IDS = Object.keys(UNLOCKS) as Feature[];
 const SCREEN_OF: Partial<Record<Screen, Feature>> = { train: 'training', tactics: 'tactics', scout: 'transfers', moves: 'moves', club: 'club', tree: 'tree', news: 'drama' };

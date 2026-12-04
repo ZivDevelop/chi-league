@@ -341,6 +341,8 @@ export const MOVE_ANIM: Record<string, MoveTrack | MoveTrack[]> = {
   firecracker_string: [JAB, HOOK, SPIN_HEEL],
   hook_flare: HOOK,
   fire_lance: LANCE,
+  // Combo setup: a short branding thrust, same line as the lance.
+  searing_brand: LANCE,
   flame_jet: THRUST2,
   cinder_fall: T(P(GUARD, LEGS_BACK), P(LOB_LOAD, LEGS_BACK), P(LOB_THROW, LEGS_FRONT), P(LOB_THROW, LEGS_FRONT, { spine: [0.42, -0.25, 0] }), { legs: true }),
   comet_kick: ROUNDHOUSE,
@@ -371,6 +373,8 @@ export const MOVE_ANIM: Record<string, MoveTrack | MoveTrack[]> = {
   geyser_shot: RISING_LIFT,
   undertow: P2(GROUND_PULL, { strike: P(GRASP_PULL, LEGS_SINK, { spine: [0.2, 0, 0] }) }),
   frost_mine: SINK_PRESS,
+  // Combo setup: a low sweep that lays the ice line along the deck.
+  frost_line: LOW_ARC,
   tidal_coil: ULT_COIL,
   tidal_surge: ULT_SURF,
   tsunami_wall: ULT_TSUNAMI,
@@ -392,6 +396,8 @@ export const MOVE_ANIM: Record<string, MoveTrack | MoveTrack[]> = {
   seismic_slam: GROUND_SLAM,
   stone_grasp: EARTH_PULL,
   tremor_line: STOMP,
+  // Combo setup: reach and yank, as if closing cuffs round their ankles.
+  stone_shackle: EARTH_PULL,
   quicksand: SINK_GROUND,
   quake_column: ULT_QUAKE,
   colossus_fall: ULT_COLOSSUS,
@@ -410,6 +416,8 @@ export const MOVE_ANIM: Record<string, MoveTrack | MoveTrack[]> = {
   dust_devil: SPIN_ARMS,
   air_scooter: SCOOTER,
   updraft: UPDRAFT,
+  // Combo setup: sink and rise, hooking the wind up under them.
+  sky_hook: UPDRAFT,
   'updraft#projectile': GUST_KICK,
   gale_lance: GALE_LANCE,
   // Slipstream skims low along the deck, then curls back the other way.

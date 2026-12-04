@@ -2044,10 +2044,11 @@ export class MatchView implements FrameOwner {
 
   private roundSubtitle(): string {
     const wins = this.world.round.teamWins ?? [0, 0];
-    if (wins[0] === 2 && wins[1] === 2) return 'DECIDER';
-    if (wins[this.opts.mine] === 2) return 'Win this and it is over';
-    if (wins[1 - this.opts.mine] === 2) return 'Must win · backs to the wall: ultimates charged';
-    return 'Best of five · first to three';
+    const point = LEAGUE_MATCH.roundsToWin - 1;
+    if (wins[0] === point && wins[1] === point) return 'DECIDER · winner takes the match';
+    if (wins[this.opts.mine] === point) return 'Win this and it is over';
+    if (wins[1 - this.opts.mine] === point) return 'Must win · backs to the wall';
+    return `First to ${LEAGUE_MATCH.roundsToWin} rounds`;
   }
 
   // ---------------------------------------------------------- teardown --
