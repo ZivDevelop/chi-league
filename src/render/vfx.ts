@@ -11,6 +11,8 @@ import type { Projectile, SimEvent, WorldState } from '@/sim/types';
 import { yawToDir } from '@/sim/vec';
 import { effectsFor, type ChannelFrame, type EffectContext } from './effects';
 import { RibbonTrails } from './effects/ribbon';
+import { HeldElements, LimbTrails } from './effects/held';
+import { ComboVisuals, isComboEvent } from './effects/combos';
 import { fxPool, sharedGeo } from './effects/pool';
 import { decal } from './effects/decals';
 import { celDrops, celHit, celPuffs, speedBurst, starBurst, windup } from './effects/cel';
@@ -70,6 +72,12 @@ export class Vfx implements EffectContext {
   private world?: WorldState;
   private readonly dashStart = new Map<number, number>();
   private readonly channelStart: number[] = [0, 0];
+  /** The element carried on the casting limb through the wind-up (see effects/held). */
+  private readonly held = new HeldElements(this);
+  /** Element-coloured smears behind the striking hand or foot. */
+  /** Team-combo marks, calls and reactions (see effects/combos). */
+  private readonly combos = new ComboVisuals(this);
+  private readonly limbTrails = new LimbTrails((id, limb, x, y, z, element, width) => this.strikeTrail(id, limb, x, y, z, element, width));
 
   constructor() {
     this.group.add(this.particles.mesh);
@@ -130,7 +138,9 @@ export class Vfx implements EffectContext {
           // have their own charge-up (syncCharges).
           if (f && !effectsFor(e.ability)?.ownWindup && abilityOf(f, 'ultimate').id !== e.ability) {
             const seconds = activeAbilityOf(f, e.ability)?.castTime ?? 0;
-            if (seconds > 0.02) {
+            // With a posed body to ride, the element is carried on the casting limb instead.
+            if (seconds > 0.02 && this.held.canHold(f.id)) this.held.cast(world, f, e.ability, seconds);
+            else if (seconds > 0.02) {
               const id = f.id;
               const fallback = new THREE.Vector3();
               const hand = (): THREE.Vector3 | undefined => {
@@ -159,6 +169,7 @@ export class Vfx implements EffectContext {
               getKit(f.element).color,
             );
             effectsFor(e.ability)?.release?.(this, { x: f.pos.x, y: f.y, z: f.pos.z, yaw: f.yaw, element: f.element });
+            this.held.release(world, f);
           }
           break;
         }
@@ -276,6 +287,8 @@ export class Vfx implements EffectContext {
           break;
 
         default:
+          // The combo system's events, read by shape so this builds with or without it.
+          if (isComboEvent(e as { type: string })) this.combos.consume(world, e as unknown as Parameters<ComboVisuals['consume']>[1]);
           break;
       }
       if(e.type==='beam'&&e.pitch){
@@ -333,6 +346,9 @@ export class Vfx implements EffectContext {
     this.syncShields(world, elapsed);
     this.syncFrost(world, elapsed);
     this.syncDashes(world, dt, elapsed);
+    this.held.update(world, dt);
+    this.combos.update(world, dt);
+    this.limbTrails.update(world, dt);
     this.ageTransients(dt);
     this.ribbons.update(dt);
     this.particles.update(dt);

@@ -3,10 +3,16 @@
  * ability's body animation in turn (cast, strike, hitstop, recovery), with each
  * chain step shown on its own. Speed slider, pause and single-frame step.
  * Query: ?el=water starts on an element, ?id=water_whip on a move, ?paused, ?a= camera angle, ?z= zoom.
+ * The move's effects play too: a shadow sim presses the button on the same
+ * tick and its events feed a real Vfx layer (?fx=0 turns them off).
  */
 import * as THREE from 'three';
 import { FighterView } from '@/render/fighter-view';
-import { flushSkins } from '@/render/skinned-body';
+import { Vfx } from '@/render/vfx';
+import { step as stepWorld } from '@/sim/world';
+import { BUTTON, emptyCommand } from '@/input/command';
+import { flushSkins, skinnedReady } from '@/render/skinned-body';
+import { PARTICLE_LAYER, particleMaterial } from '@/render/particles';
 import { allMoveKeys } from '@/render/move-anim';
 import { createWorld } from '@/sim/world';
 import { TICK_RATE, ticks, type WorldState } from '@/sim/types';
@@ -112,12 +118,12 @@ playLabel();
 select(index, Number(params.get('t') ?? 0));
 
 /** Writes the sim-side state the renderer reads at the current clock. */
-const apply = (): { sub: number; phase: string } => {
+const apply = (at = clock): { sub: number; phase: string } => {
   const e = ENTRIES[index];
   setElement(e.element);
   const f = world.fighters[0];
   f.loadout = { ...f.loadout, [e.slot]: e.id };
-  const whole = Math.floor(clock), sub = clock - whole;
+  const whole = Math.floor(at), sub = at - whole;
   const t0 = 1000, castAt = t0 + IDLE, activeAt = castAt + e.cast;
   const stopAt = activeAt + e.active, recAt = stopAt + (stopBox.checked ? HITSTOP : 0), doneAt = recAt + e.recovery;
   let tick = t0 + whole;
@@ -140,14 +146,71 @@ const apply = (): { sub: number; phase: string } => {
   return { sub: world.hitstop > 0 ? 0 : sub, phase };
 };
 
+/* ------------------------------------------------------------ effects --
+ * The preview poses the body by writing sim state straight from the clock, so
+ * nothing in `world` ever fires. A second, real world runs alongside it: the
+ * bender presses the move's button on the tick the preview starts its cast,
+ * and that world's events and projectiles drive a Vfx layer. Scrubbing
+ * backwards rebuilds it and fast-forwards, posing the body at every tick so
+ * hand-attached effects see the same limbs the camera does.
+ */
+const fxOn = params.get('fx') !== '0';
+let vfx: Vfx | null = null;
+let shadow: WorldState | null = null;
+let shadowFor = -1;
+const fxLog: string[] = [];
+const resetShadow = () => {
+  if (vfx) { scene.remove(vfx.group); vfx.dispose(); }
+  vfx = new Vfx();
+  scene.add(vfx.group);
+  const e = ENTRIES[index];
+  shadow = createWorld({ elements: [e.element, 'earth'], loadouts: [{ [e.slot]: e.id }, undefined] });
+  shadow.round.phase = 'fight'; shadow.round.phaseUntil = 1e9; shadow.round.clock = 1e9;
+  const [f, d] = shadow.fighters;
+  f.pos = { x: 0, z: 0 }; f.yaw = 0; f.ult = 100; f.chi = 1e4; f.chiCap = 1e4;
+  d.pos = { x: 0, z: DUMMY_Z }; d.yaw = Math.PI; d.hp = 1e6; d.maxHp = 1e6;
+  shadowFor = index;
+  fxLog.length = 0;
+};
+const shadowStep = () => {
+  const e = ENTRIES[index], w = shadow!, f = w.fighters[0];
+  const t = w.tick;
+  if (t === IDLE) { f.chainIndex = e.step; f.chainResetAt = 1e9; f.chi = 1e4; f.ult = 100; }
+  const sustained = e.def.kind === 'channel' || e.def.kind === 'guard';
+  const press = t === IDLE || (sustained && t > IDLE && t < IDLE + e.cast + e.active);
+  const cmd = { ...emptyCommand(), aimYaw: 0, buttons: press ? BUTTON[e.slot] : 0 };
+  const dummy = { ...emptyCommand(), aimYaw: Math.PI };
+  stepWorld(w, [cmd, dummy]);
+  w.fighters[1].hp = 1e6;
+  for (const ev of w.events) fxLog.push(`${w.tick}:${ev.type}`);
+  if (fxLog.length > 60) fxLog.splice(0, fxLog.length - 60);
+  vfx!.consume(w, w.events, (id) => (id === 0 ? views[0]?.emissionPoint(world, world.fighters[0]) : undefined) ?? new THREE.Vector3(0, 1.3, -0.6));
+  vfx!.update(w, 1 / TICK_RATE, w.tick / TICK_RATE);
+};
+/** Brings the effects world up to the preview clock. */
+let fxFrozen = false;
+const syncEffects = () => {
+  if (!fxOn || fxFrozen) return;
+  const target = Math.floor(clock);
+  if (!shadow || shadowFor !== index || shadow.tick > target) resetShadow();
+  while (shadow!.tick < target) {
+    // Pose the body at this tick first: the effects read its limbs.
+    apply(shadow!.tick);
+    world.fighters.forEach((f, i) => views[i]?.sync(world, f, f.pos.x, f.pos.z, 1 / TICK_RATE, shadow!.tick / TICK_RATE, 0));
+    shadowStep();
+  }
+};
+
 const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
 addEventListener('resize', resize);
 resize();
 
 let last = performance.now();
-renderer.setAnimationLoop((now) => {
+/** One rendered frame; the contact sheet calls it directly with a synthetic clock. */
+const frame = (now: number) => {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!paused) advance(dt * TICK_RATE * speed);
+  syncEffects();
   const { sub, phase } = apply();
   const e = ENTRIES[index];
   $('name').textContent = `${e.element.toUpperCase()} · ${e.label}`;
@@ -162,10 +225,25 @@ renderer.setAnimationLoop((now) => {
   camera.position.set(Math.sin(a) * 7.5 / zoom, 1.1 + 0.9 / zoom, cz + Math.cos(a) * 7.5 / zoom);
   camera.lookAt(0, 0.95, cz);
   renderer.render(scene, camera);
-});
+  // Particles live on their own layer (the game draws them in a pass over the scene).
+  if (vfx) {
+    const u = particleMaterial().uniforms;
+    u.uSoft.value = 0; u.uHaze.value = 0; u.uNear.value = camera.near; u.uFar.value = camera.far;
+    renderer.getDrawingBufferSize(u.uRes.value);
+    renderer.autoClear = false;
+    const bg = scene.background; scene.background = null;
+    camera.layers.set(PARTICLE_LAYER);
+    renderer.render(scene, camera);
+    camera.layers.set(0);
+    scene.background = bg;
+    renderer.autoClear = true;
+  }
+};
+let sheetMode = false;
+renderer.setAnimationLoop((now) => { if (!sheetMode) frame(now); });
 
 // Lets the page be driven from the console / automation: __moves.select(i, t), __moves.entries.
-(window as unknown as { __moves: unknown }).__moves = { entries: ENTRIES, select, views: () => views, pause: () => { paused = true; playLabel(); } };
+(window as unknown as { __moves: unknown }).__moves = { entries: ENTRIES, select, views: () => views, fx: () => ({ log: fxLog, shadow }), pause: () => { paused = true; playLabel(); } };
 
 /**
  * Contact sheet: ?sheet=el:fire (or a comma list of entry indices) tiles each
@@ -177,10 +255,14 @@ if (sheetArg) {
     ? ENTRIES.flatMap((e, i) => (e.element === sheetArg.slice(3) ? [i] : []))
     : sheetArg.split(',').map(Number);
   const at = params.get('at') ?? 'strike';
-  const raf = () => new Promise((r) => requestAnimationFrame(r));
   void (async () => {
     paused = true; playLabel();
-    for (let f = 0; f < 90; f++) await raf(); // skinned assets
+    // Skinned assets, then render synchronously: a hidden tab gets no animation frames.
+    for (let i = 0; i < 600 && !skinnedReady(); i++) await new Promise((r) => setTimeout(r, 50));
+    sheetMode = true;
+    let fake = performance.now();
+    const tickFrame = () => { fake += 1000 / 60; frame(fake); };
+    for (let f = 0; f < 4; f++) tickFrame();
     const cols = Number(params.get('cols') ?? 4), w = 360, h = 300, out = document.createElement('canvas');
     // Crop around the bender, with the dummy's near edge in frame.
     const proj = (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera); return { x: (v.x + 1) / 2 * canvas.width, y: (1 - v.y) / 2 * canvas.height }; };
@@ -193,7 +275,7 @@ if (sheetArg) {
       const e = ENTRIES[pickIdx[k]];
       const t = at === 'load' ? IDLE + e.cast * 0.62 : at === 'follow' ? IDLE + e.cast + e.active + HITSTOP + e.recovery * 0.3 : IDLE + e.cast - 0.01;
       select(pickIdx[k], t);
-      for (let f = 0; f < 12; f++) await raf();
+      for (let f = 0; f < 12; f++) tickFrame();
       g.drawImage(canvas, mid.x - cw / 2, head.y, cw, ch, (k % cols) * w, Math.floor(k / cols) * h, w, h);
       g.fillStyle = '#fff'; g.font = '14px sans-serif';
       g.fillText(`${e.key}${e.def.chain || e.step ? ` #${e.step + 1}` : ''}`, (k % cols) * w + 6, Math.floor(k / cols) * h + 18);
@@ -206,6 +288,53 @@ if (sheetArg) {
     document.body.append(img);
     // &post=<url> hands the PNG to a local receiver, for review outside the browser.
     const post = params.get('post');
-    if (post) void fetch(`${post}?name=${encodeURIComponent(`${sheetArg.replace(/\W/g, '')}-${at}`)}`, { method: 'POST', body: img.src });
+    if (post) void fetch(`${post}${post.includes("?") ? "&" : "?"}name=${encodeURIComponent(`${sheetArg.replace(/\W/g, '')}-${at}`)}`, { method: 'POST', body: img.src });
+  })();
+}
+
+/**
+ * Combo sheet: ?combos tiles the team-combo visuals on the dummy: each mark
+ * held on the body, the call, and every reaction a beat after it lands.
+ */
+if (params.has('combos')) {
+  void (async () => {
+    for (let i = 0; i < 600 && !skinnedReady(); i++) await new Promise((r) => setTimeout(r, 50));
+    paused = true; sheetMode = true;
+    let fake = performance.now();
+    const tickFrame = () => { fake += 1000 / 60; frame(fake); };
+    for (let f = 0; f < 4; f++) tickFrame();
+    fxFrozen = true;
+    type Ev = { type: string; [k: string]: unknown };
+    const marks = ['frozen', 'pinned', 'airborne', 'scorched', 'drenched'];
+    const reactions = ['steamBurst', 'shatter', 'skyStrike', 'wildfire', 'scald', 'undertow', 'crush', 'combo'];
+    const shots: { label: string; events: Ev[]; ticks: number }[] = [
+      ...marks.map((kind) => ({ label: `mark: ${kind}`, ticks: 30, events: [{ type: 'mark', fighter: 1, kind, by: 0, until: 1e9, lock: kind === 'frozen' || kind === 'pinned' }] })),
+      { label: 'call', ticks: 10, events: [{ type: 'mark', fighter: 1, kind: 'frozen', by: 0, until: 1e9, lock: true }, { type: 'comboCall', fighter: 0, target: 1, kind: 'frozen', until: 1e9 }] },
+      ...reactions.map((reaction) => ({ label: reaction, ticks: 8, events: [{ type: 'combo', reaction, attacker: 0, target: 1, mult: 1.8, pos: { x: 0, z: DUMMY_Z } }] })),
+    ];
+    const cols = 4, w = 360, h = 300, out = document.createElement('canvas');
+    out.width = w * cols; out.height = h * Math.ceil(shots.length / cols);
+    const g = out.getContext('2d')!;
+    const proj = (x: number, y: number, z: number) => { const v = new THREE.Vector3(x, y, z).project(camera); return { x: (v.x + 1) / 2 * canvas.width, y: (1 - v.y) / 2 * canvas.height }; };
+    for (let k = 0; k < shots.length; k++) {
+      const s = shots[k];
+      select(index, 0); resetShadow();
+      const w0 = shadow!;
+      vfx!.consume(w0, s.events as unknown as WorldState['events']);
+      for (let t = 0; t < s.ticks; t++) { w0.tick++; vfx!.update(w0, 1 / TICK_RATE, w0.tick / TICK_RATE); }
+      tickFrame();
+      const head = proj(0, 3.6, DUMMY_Z), foot = proj(0, -0.4, DUMMY_Z);
+      const ch = foot.y - head.y, cw = ch * (w / h);
+      g.drawImage(canvas, head.x - cw / 2, head.y, cw, ch, (k % cols) * w, Math.floor(k / cols) * h, w, h);
+      g.fillStyle = '#fff'; g.font = '14px sans-serif';
+      g.fillText(s.label, (k % cols) * w + 6, Math.floor(k / cols) * h + 18);
+    }
+    const img = document.createElement('img');
+    img.id = 'sheet';
+    img.style.cssText = 'position:fixed;inset:0;margin:auto;max-width:100%;max-height:100%;z-index:9;background:#000';
+    img.src = out.toDataURL();
+    document.body.append(img);
+    const post = params.get('post');
+    if (post) void fetch(`${post}${post.includes('?') ? '&' : '?'}name=combos`, { method: 'POST', body: img.src });
   })();
 }
