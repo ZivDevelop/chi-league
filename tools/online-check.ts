@@ -6,7 +6,7 @@
  * running ahead of the host: it must land on exactly the same match.
  */
 import { buildOnlineMatch, worldHash } from '../src/net/online-match';
-import type { MatchStart } from '../src/net/room';
+import type { MatchStart } from '../src/net/protocol';
 import { ABILITY_SLOTS } from '../src/data/elements';
 import { BUTTON, emptyCommand } from '../src/input/command';
 import { createRng, random } from '../src/sim/rng';

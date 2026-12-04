@@ -788,9 +788,9 @@ export class MatchView implements FrameOwner {
       const minHold = cards[index].pairs ? 5200 : 3400;
       if ((held > minHold && announcer.idleFor() > 0.25) || held > 11000) {
         if (index + 1 < cards.length) show(index + 1);
-        // Online the host's show is the one that counts; a guest whose show ran out first waits on it.
+        // Online the server ends the show for everyone once every screen's has run out (or the skip vote passes).
         else if (!this.opts.net) return finish();
-        else { if (this.opts.net.isHost) this.opts.net.introOver(); return; }
+        else { this.opts.net.introOver(); return; }
       }
       this.preshowTimer = window.setTimeout(tick, 120);
     };
