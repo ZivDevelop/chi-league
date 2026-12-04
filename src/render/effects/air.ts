@@ -67,7 +67,16 @@ const swirlStreaks = (
 const cycloneSweep = (ctx: EffectContext, e: { from: { x: number; z: number }; height: number; yaw: number; range: number }): void => {
   const ps = ctx.particles;
   const y = e.height + 1.0;
-  swirlStreaks(ps, e.from.x, y, e.from.z, 80, e.range * 0.5, 1.4, 10, 0.4, 0.45, e.range * 0.7);
+  for (let band=0;band<3;band++) {
+    for(let i=0;i<10;i++) {
+      const angle=e.yaw+(i/9-0.5)*1.65;
+      const radius=e.range*(0.72+band*0.09);
+      const tangent=new THREE.Vector3(Math.cos(angle),0.06,Math.sin(angle));
+      windStreaks(ps,e.from.x+Math.sin(angle)*radius,y+band*0.12,e.from.z-Math.cos(angle)*radius,
+        tangent,1,8,0.04,0.5,0.35,0.22);
+    }
+  }
+  swirlStreaks(ps, e.from.x, y, e.from.z, 32, e.range * 0.5, 1.4, 10, 0.4, 0.45, e.range * 0.7);
   distortionRing(ps, e.from.x, y - 0.4, e.from.z, e.range * 0.9, 0.35, 0.14);
   floorKick(ps, e.from.x, e.from.z, null, 14, e.range * 0.4, DUST);
   debris(ps, e.from.x, e.height + 0.2, e.from.z, 10, 6, CHIP, { size: 0.12, life: 0.9 });

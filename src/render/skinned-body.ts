@@ -178,6 +178,7 @@ const NECK_SHRINK: Record<string, number> = { neck_01: 0.85, Head: 0.78 };
  */
 const KIT_GLSL = /* glsl */ `
 uniform vec3 uSkin, uMean, uShirt, uPants, uTrim, uAccent, uWrap, uShoe, uRim;
+uniform float uScalpInk;
 uniform float uSleeve, uWraps, uWaist, uNeck, uEmblem, uPantsEnd, uAnkle, uArmX, uWristX, uArmY, uHipX, uSide, uHem, uFlare, uYoke;
 // A stand collar wraps the base of the neck, like a wrap tunic's.
 float kitCollar() { return uNeck + 0.03; }
@@ -276,6 +277,10 @@ const kitUniforms = (look: SkinLook, mark: Landmarks, mean: THREE.Color) => {
     uArmY: { value: mark.armY },
     uHipX: { value: mark.hipX },
     uSide: { value: mark.side },
+    // The head's ink hull under hair poked through it as jagged black patches
+    // at the hairline and nape; the hair carries its own line instead. Bald
+    // heads and flush buzz cuts keep the head's line.
+    uScalpInk: { value: look.style === 4 || look.style === 0 ? 1 : 0.1 },
   };
 };
 type KitUniforms = ReturnType<typeof kitUniforms>;
@@ -285,7 +290,7 @@ const puffVertex = (shader: THREE.WebGLProgramParametersWithUniforms, uniforms: 
   Object.assign(shader.uniforms, uniforms);
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>\n${KIT_GLSL}\nvarying vec3 vBind;`)
-    .replace('#include <begin_vertex>', `#include <begin_vertex>\nvBind = position;\ntransformed += kitDir(position, normal) * kitPuff(position) + normal * ${line};`);
+    .replace('#include <begin_vertex>', `#include <begin_vertex>\nvBind = position;\ntransformed += kitDir(position, normal) * kitPuff(position) + normal * ${line} * mix(1.0, uScalpInk, smoothstep(uNeck + 0.05, uNeck + 0.1, position.y));`);
 };
 
 /**
@@ -666,7 +671,8 @@ export class SkinnedBody {
         : style === 5 || style === 1 ? 'hair_buns'
           : style === 3 ? 'hair_simpleparted'
             : look.female ? 'hair_buzzedfemale' : 'hair_buzzed';
-    if (hairFile) bindHair(hairFile, hair, true);
+    // A buzz cut hugs the scalp, so its own hull only sawtoothed along the hairline.
+    if (hairFile) bindHair(hairFile, hair, style !== 0);
     if (look.beard && !look.female) bindHair('hair_beard', hair, true);
 
     // Element gear: hard silhouettes the painted kit cannot give.

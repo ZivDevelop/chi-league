@@ -326,6 +326,482 @@ const ULT_PARADE = T(P(ARMS_WIDE, LEGS_TALL), P(SPIN_LOAD, LEGS_HORSE), P(ARMS_W
   P(ARMS_WIDE, LEGS_HORSE), { legs: true, beats: 3, spin: 2, rise: [0.2, 0.08, 0, 0] });
 
 /* ================================================================== */
+/* BASIC ATTACKS: bespoke forms for every left- and right-click move.   */
+/* ================================================================== */
+
+/*
+ * Every move here is built so the body visibly MOVES the element: the load is
+ * where the element gathers (scooped off the deck, stamped up out of it, drawn
+ * round the body) and the strike is the limb that throws it.
+ *
+ *   Fire   Northern Shaolin long fist: bow stance, the pull-back hand, snap.
+ *   Water  Tai Chi: weight rocks back, the hands ride a circle, push forward.
+ *   Earth  Hung Gar: knee up, stamp, root in the horse, tiger claw and bridge.
+ *   Air    Baguazhang: toe-in turning steps, threading palms, spinning kicks.
+ */
+
+/** Cat stance: weight sunk on the rear leg, the lead foot light on its toe. */
+const LEGS_CAT: Pose = { hipL: [0.45, 0, 0.08], kneeL: [-0.78, 0, 0], hipR: [0.28, 0, -0.12], kneeR: [-1.2, 0, 0] };
+/** Bagua toe-in step: knees turned in, hips already winding the circle. */
+const LEGS_TOE_IN: Pose = { hipL: [0.42, 0.38, 0.04], kneeL: [-0.65, 0, 0], hipR: [0.18, -0.32, -0.16], kneeR: [-0.6, 0, 0] };
+/** Drop stance: the lead knee folded flat, the rear leg long along the deck. */
+const LEGS_DROP: Pose = { hips: [0.15, 0, 0], hipL: [1.15, 0, 0.35], kneeL: [-1.95, 0, 0], hipR: [-0.3, 0, -0.5], kneeR: [-0.35, 0, 0] };
+/** Deep bow stance: longer and lower than LEGS_FRONT. */
+const LEGS_BOW: Pose = { hipL: [0.8, 0, 0.12], kneeL: [-0.95, 0, 0], hipR: [-0.7, 0, -0.12], kneeR: [-0.12, 0, 0] };
+
+/* ---------------- Fire: long fist ---------------- */
+
+// Reverse punch: the lead hand reaches out, then rips back to the hip as the
+// rear fist corkscrews out of it. The pull-back is half the power.
+const F_REVERSE = T(P(GUARD, LEGS_CAT, ARMS_CHAMBER, { spine: [0.05, 0.3, 0] }),
+  P(LEGS_CAT, { spine: [0.1, 0.7, 0], neck: [0, -0.5, 0], hips: [0, 0.35, 0], shoulderL: [-1.45, 0.2, 0.2], elbowL: [-0.25, 0, 0], shoulderR: [0.45, 0, -0.3], elbowR: [-2.15, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.22, -0.65, 0], neck: [-0.05, 0.45, 0], hips: [0.04, -0.35, 0], shoulderR: [-1.62, -0.08, -0.04], elbowR: [-0.03, 0, 0], shoulderL: [0.5, 0, 0.3], elbowL: [-2.1, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.2, -0.75, 0], neck: [-0.05, 0.5, 0], shoulderR: [-1.55, -0.15, -0.04], elbowR: [-0.3, 0, 0], shoulderL: [0.45, 0, 0.3], elbowL: [-2.1, 0, 0] }),
+  { legs: true });
+// Chopping fan: the arm wheels up behind the head and slices down through the line.
+const F_CHOP = T(P(GUARD, LEGS_BACK, { spine: [0.05, 0.4, 0] }),
+  P(LEGS_BACK, { spine: [-0.25, 0.75, 0.12], neck: [-0.15, -0.5, 0], shoulderR: [-2.95, 0.45, -0.45], elbowR: [-0.35, 0, 0], shoulderL: [-1.3, 0.3, 0.3], elbowL: [-0.6, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.42, -0.5, 0], neck: [-0.2, 0.35, 0], shoulderR: [-1.25, -0.2, -0.08], elbowR: [-0.02, 0, 0], shoulderL: [0.4, 0, 0.45], elbowL: [-1.8, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.5, -0.55, 0], shoulderR: [-0.9, -0.3, -0.1], elbowR: [-0.15, 0, 0], shoulderL: [0.4, 0, 0.45], elbowL: [-1.8, 0, 0] }),
+  { legs: true, carry: 0.32 });
+// Skip-step spear hand: a hop off the rear foot into a long lunge, fingers flat.
+const F_SPEAR = T(P(GUARD, LEGS_CAT, { spine: [0.05, 0.35, 0] }),
+  P(LEGS_CAT, { spine: [-0.05, 0.75, 0], neck: [0, -0.5, 0], shoulderR: [-1.95, 0.65, -0.45], elbowR: [-2.3, 0, 0], shoulderL: [-1.5, 0.1, 0.2], elbowL: [-0.2, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.45, -0.7, 0], neck: [-0.3, 0.45, 0], shoulderR: [-1.55, -0.04, 0], elbowR: [0, 0, 0], shoulderL: [0.7, 0, 0.4], elbowL: [-0.15, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.4, -0.72, 0], shoulderR: [-1.5, -0.08, 0], elbowR: [-0.2, 0, 0], shoulderL: [0.6, 0, 0.4], elbowL: [-0.2, 0, 0] }),
+  { legs: true, rise: [0, 0.07, 0, 0] });
+// Rising spear: from a sunk crouch the fingers drive up through the chin line.
+const F_RISING_SPEAR = T(P(GUARD, LEGS_BACK),
+  P(LEGS_SINK, { spine: [0.45, 0.55, 0], shoulderR: [0.3, 0.3, -0.3], elbowR: [-1.3, 0, 0], shoulderL: [-1.2, 0.3, 0.3], elbowL: [-1.4, 0, 0] }),
+  P(LEGS_FRONT, { spine: [-0.15, -0.55, 0], neck: [-0.25, 0.3, 0], shoulderR: [-2.2, -0.12, -0.1], elbowR: [-0.03, 0, 0], shoulderL: [0.4, 0, 0.35], elbowL: [-1.9, 0, 0] }),
+  P(LEGS_FRONT, { spine: [-0.1, -0.6, 0], shoulderR: [-2.3, -0.2, -0.1], elbowR: [-0.3, 0, 0], shoulderL: [0.4, 0, 0.35], elbowL: [-1.9, 0, 0] }),
+  { legs: true, rise: [0, 0, 0.08, 0.02] });
+// Swing fist: the arm opens wide behind, the hips whip round and drag it through.
+const F_SWING = T(P(GUARD, LEGS_HORSE, { spine: [0.1, 0.45, 0] }),
+  P(LEGS_HORSE, { hips: [0, 0.4, 0], spine: [0.05, 0.85, 0.08], neck: [0, -0.6, 0], shoulderR: [-1.05, 1.15, -1.3], elbowR: [-1.0, 0, 0], shoulderL: [-1.3, 0.2, 0.3], elbowL: [-1.5, 0, 0] }),
+  P(LEGS_BOW, { hips: [0, -0.4, 0], spine: [0.18, -0.9, -0.05], neck: [0, 0.6, 0], shoulderR: [-1.5, -0.85, -0.6], elbowR: [-0.9, 0, 0], shoulderL: [0.35, 0, 0.4], elbowL: [-2.0, 0, 0] }),
+  P(LEGS_BOW, { hips: [0, -0.45, 0], spine: [0.15, -1.0, -0.05], shoulderR: [-1.3, -1.05, -0.4], elbowR: [-1.2, 0, 0], shoulderL: [0.35, 0, 0.4], elbowL: [-2.0, 0, 0] }),
+  { legs: true });
+// Uppercut flare: sink onto the rear knee, then drive up off it, fist rising past the face.
+const F_UPPERCUT = T(P(GUARD, LEGS_BACK),
+  P(LEGS_SINK, { spine: [0.4, 0.45, 0.1], shoulderR: [0.25, 0.3, -0.25], elbowR: [-1.6, 0, 0], shoulderL: [-1.2, 0.2, 0.3], elbowL: [-1.9, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.22, -0.45, 0], neck: [-0.2, 0.3, 0], shoulderR: [-2.1, -0.25, -0.15], elbowR: [-1.25, 0, 0], shoulderL: [0.35, 0, 0.35], elbowL: [-2.0, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.28, -0.5, 0], shoulderR: [-2.45, -0.25, -0.15], elbowR: [-0.9, 0, 0], shoulderL: [0.35, 0, 0.35], elbowL: [-2.0, 0, 0] }),
+  { legs: true, rise: [0, 0, 0.1, 0.04] });
+
+// Kicks. The spring kick punches with the kick (long fist "dan tui").
+const F_SPRING_KICK = T(P(GUARD, ARMS_CHAMBER, { spine: [0.05, 0.2, 0] }),
+  P(ARMS_CHAMBER, LEGS_CHAMBER_R, { spine: [-0.08, 0.2, 0], hipR: [1.9, 0, -0.1], kneeR: [-2.25, 0, 0] }),
+  { spine: [-0.42, -0.1, 0], neck: [0.3, 0, 0], shoulderL: [-1.6, 0.1, 0.1], elbowL: [-0.03, 0, 0], shoulderR: [0.45, 0, -0.3], elbowR: [-2.1, 0, 0],
+    hipL: [0.2, 0, 0.12], kneeL: [-0.45, 0, 0], hipR: [2.3, 0, -0.06], kneeR: [-0.02, 0, 0] },
+  { spine: [-0.35, -0.1, 0], neck: [0.25, 0, 0], shoulderL: [-1.5, 0.1, 0.1], elbowL: [-0.2, 0, 0], shoulderR: [0.45, 0, -0.3], elbowR: [-2.1, 0, 0],
+    hipL: [0.2, 0, 0.12], kneeL: [-0.45, 0, 0], hipR: [2.0, 0, -0.1], kneeR: [-0.25, 0, 0] },
+  { legs: true });
+// Whirlwind heel: a hopping 360 that lands the heel at head height.
+const F_WHIRL_HEEL = T(P(GUARD, { spine: [0.1, 0.6, 0] }),
+  P(SPIN_LOAD, LEGS_CHAMBER_R, { hipR: [1.2, 0, -0.4], kneeR: [-1.9, 0, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.6, -0.5, 0.6], neck: [0.3, 0.5, 0], hipL: [0.2, 0, 0.14], kneeL: [-0.45, 0, 0], hipR: [1.45, -0.45, -1.8], kneeR: [-0.02, 0, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.45, -0.4, 0.45], neck: [0.2, 0.4, 0], hipL: [0.2, 0, 0.14], kneeL: [-0.45, 0, 0], hipR: [1.2, -0.35, -1.5], kneeR: [-0.35, 0, 0] }),
+  { legs: true, spin: 1, rise: [0, 0.12, 0.3, 0.1] });
+// Flying front kick, both fists cocked: the "flying dragon".
+const F_FLYING = T(P(CROUCH, ARMS_CHAMBER),
+  P(ARMS_CHAMBER, LEGS_TUCK, { spine: [0.15, 0.2, 0], hipR: [1.95, 0, -0.1], kneeR: [-2.3, 0, 0] }),
+  { spine: [-0.45, -0.2, 0.1], neck: [0.3, 0.1, 0], shoulderL: [-1.65, 0.05, 0.15], elbowL: [-0.05, 0, 0], shoulderR: [0.5, 0, -0.35], elbowR: [-2.1, 0, 0],
+    hipL: [1.55, 0, 0.12], kneeL: [-2.2, 0, 0], hipR: [2.2, 0, -0.08], kneeR: [-0.02, 0, 0] },
+  { spine: [-0.35, -0.15, 0.1], shoulderL: [-1.5, 0.05, 0.15], elbowL: [-0.3, 0, 0], shoulderR: [0.45, 0, -0.35], elbowR: [-2.1, 0, 0],
+    hipL: [1.3, 0, 0.12], kneeL: [-1.9, 0, 0], hipR: [1.9, 0, -0.1], kneeR: [-0.2, 0, 0] },
+  { legs: true, rise: [0, 0.32, 0.65, 0.3] });
+
+/* Fire secondaries. */
+// Sun lob: both hands rise from the belly round over the head, the right
+// hand throws the ember over the top and down onto them.
+const F_SUN_LOB = T(P(ARMS_LOW, LEGS_HORSE, { spine: [0.35, 0, 0] }),
+  P(ARMS_OVERHEAD, LEGS_BACK, { spine: [-0.32, 0.35, 0], neck: [-0.3, 0, 0], shoulderR: [-3.0, 0.5, -0.4], elbowR: [-0.7, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.5, -0.4, 0], neck: [-0.2, 0.25, 0], shoulderR: [-1.15, -0.1, -0.08], elbowR: [-0.03, 0, 0], shoulderL: [0.5, 0, 0.5], elbowL: [-0.4, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.55, -0.45, 0], shoulderR: [-0.85, -0.15, -0.08], elbowR: [-0.15, 0, 0], shoulderL: [0.5, 0, 0.5], elbowL: [-0.4, 0, 0] }),
+  { legs: true });
+// Jumping 360 roundhouse: the comet leaves the instep at the top of the turn.
+const F_COMET = T(P(GUARD, LEGS_BACK, { spine: [0.1, 0.5, 0] }),
+  P(ARMS_GUARD_HIGH, LEGS_TUCK, { spine: [0.05, 0.6, 0.1], neck: [0, -0.5, 0] }),
+  P(ARMS_BALANCE, { spine: [-0.4, -0.7, 0.45], neck: [0.2, 0.6, 0], hipL: [0.9, 0, 0.12], kneeL: [-1.6, 0, 0], hipR: [1.45, 0.55, -1.25], kneeR: [-0.05, 0, 0] }),
+  P(ARMS_BALANCE, LEGS_CHAMBER_R, { spine: [-0.2, -0.5, 0.25], hipR: [1.1, 0.3, -0.7], kneeR: [-1.6, 0, 0] }),
+  { legs: true, spin: 1, rise: [0, 0.2, 0.42, 0.15] });
+// Dragon's mouth: heels of the palms together at the hip, driven out as one jet.
+const F_DRAGON_MOUTH = T(P(GUARD, LEGS_HORSE, { spine: [0.1, 0.3, 0] }),
+  P(LEGS_HORSE, { spine: [0.2, 0.7, 0], neck: [-0.1, -0.5, 0], shoulderL: [-0.3, 0.9, 0.0], elbowL: [-2.0, 0, 0], shoulderR: [0.25, 0.5, -0.35], elbowR: [-1.9, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.32, -0.12, 0], neck: [-0.15, 0.1, 0], shoulderL: [-1.5, 0.28, 0.0], elbowL: [-0.12, 0, 0], shoulderR: [-1.5, -0.28, 0.0], elbowR: [-0.12, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.3, -0.12, 0], shoulderL: [-1.45, 0.28, 0.0], elbowL: [-0.3, 0, 0], shoulderR: [-1.45, -0.28, 0.0], elbowR: [-0.3, 0, 0] }),
+  { legs: true });
+// Volcano: knee up, stamp, scoop the lava off the deck between the feet, launch it skyward.
+const F_VOLCANO = T(P(ARMS_GUARD_HIGH, LEGS_CHAMBER_R, { hipR: [1.6, 0, -0.2], kneeR: [-2.1, 0, 0] }),
+  P(LEGS_STOMP_R, { spine: [0.7, 0, 0], neck: [-0.4, 0, 0], shoulderL: [0.15, 0, 0.25], elbowL: [-0.5, 0, 0], shoulderR: [0.15, 0, -0.25], elbowR: [-0.5, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.3, 0, 0], neck: [-0.4, 0, 0], shoulderL: [-2.65, 0, 0.25], elbowL: [-0.3, 0, 0], shoulderR: [-2.65, 0, -0.25], elbowR: [-0.3, 0, 0] }),
+  P(LEGS_HORSE, { spine: [-0.15, 0, 0], shoulderL: [-2.4, 0, 0.5], elbowL: [-0.5, 0, 0], shoulderR: [-2.4, 0, -0.5], elbowR: [-0.5, 0, 0] }),
+  { legs: true, rise: [0.04, 0, 0.16, 0.04] });
+// Branding palm (setup): a short two-hand press, the left hand bracing the
+// right forearm, held against them while the brand burns in.
+const F_BRAND = T(P(GUARD, { spine: [0.05, 0.3, 0] }),
+  P(LEGS_BACK, { spine: [0.05, 0.6, 0], shoulderR: [-0.95, 0.75, -0.6], elbowR: [-2.1, 0, 0], shoulderL: [-1.4, 0.1, 0.25], elbowL: [-0.4, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.28, -0.4, 0], shoulderR: [-1.55, -0.12, -0.05], elbowR: [-0.35, 0, 0], shoulderL: [-1.25, 0.65, 0.05], elbowL: [-1.35, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.3, -0.42, 0], shoulderR: [-1.5, -0.12, -0.05], elbowR: [-0.4, 0, 0], shoulderL: [-1.2, 0.65, 0.05], elbowL: [-1.4, 0, 0] }),
+  { legs: true, carry: 0.1 });
+
+/* ---------------- Water: Tai Chi ---------------- */
+
+// Overhead lash: the arm circles up behind and cracks the whip down the line.
+const W_LASH = T(P(LEGS_BACK, { spine: [0.1, 0.6, 0], shoulderR: [0.5, 0.5, -0.4], elbowR: [-0.3, 0, 0], shoulderL: [-1.2, 0.2, 0.3], elbowL: [-1.0, 0, 0] }),
+  P(LEGS_BACK, { spine: [-0.22, 0.55, -0.1], neck: [-0.2, -0.4, 0], shoulderR: [-2.85, 0.5, -0.65], elbowR: [-0.6, 0, 0], shoulderL: [-1.0, 0.2, 0.5], elbowL: [-0.6, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.38, -0.7, 0.1], neck: [-0.1, 0.45, 0], shoulderR: [-1.3, -0.4, -0.12], elbowR: [-0.03, 0, 0], shoulderL: [0.3, 0, 0.6], elbowL: [-0.5, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.45, -0.8, 0.1], shoulderR: [-0.95, -0.55, -0.1], elbowR: [-0.2, 0, 0], shoulderL: [0.3, 0, 0.6], elbowL: [-0.5, 0, 0] }),
+  { legs: true, carry: 0.35 });
+// Flat lash: the arm opens wide at shoulder height and sweeps across the front.
+const W_SWEEP_LASH = T(P(GUARD, LEGS_BACK),
+  P(LEGS_BACK, { spine: [0, 0.85, 0], neck: [0, -0.6, 0], hips: [0, 0.3, 0], shoulderR: [-1.4, 1.2, -1.25], elbowR: [-0.3, 0, 0], shoulderL: [-1.0, 0.3, 0.3], elbowL: [-1.3, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.15, -0.9, 0.05], neck: [0, 0.6, 0], hips: [0, -0.3, 0], shoulderR: [-1.5, -0.8, -0.3], elbowR: [-0.02, 0, 0], shoulderL: [0.2, 0, 0.7], elbowL: [-0.4, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.12, -1.05, 0.05], shoulderR: [-1.4, -1.05, -0.2], elbowR: [-0.25, 0, 0], shoulderL: [0.2, 0, 0.7], elbowL: [-0.4, 0, 0] }),
+  { legs: true, carry: 0.35 });
+// Scatter flick: hands cross at the chest, the right backhand flicks the needles out.
+const W_SCATTER = T(P(LEGS_BACK, { spine: [0.1, 0, 0], shoulderL: [-1.25, 0.6, 0], elbowL: [-1.9, 0, 0], shoulderR: [-1.25, -0.6, 0], elbowR: [-1.9, 0, 0] }),
+  P(LEGS_BACK, { spine: [0.12, -0.45, 0], neck: [0, 0.3, 0], shoulderR: [-1.35, -0.95, 0.3], elbowR: [-2.2, 0, 0], shoulderL: [-1.0, 0.2, 0.3], elbowL: [-1.6, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.18, 0.1, 0], neck: [0, -0.05, 0], shoulderR: [-1.6, 0.3, -0.35], elbowR: [-0.1, 0, 0], shoulderL: [0.3, 0, 0.35], elbowL: [-1.9, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.16, 0.2, 0], shoulderR: [-1.5, 0.45, -0.45], elbowR: [-0.3, 0, 0], shoulderL: [0.3, 0, 0.35], elbowL: [-1.9, 0, 0] }),
+  { legs: true });
+// Overhand needle: cocked by the ear like a dart, thrown on a step.
+const W_NEEDLE = T(P(GUARD, LEGS_BACK),
+  P(LEGS_BACK, { spine: [-0.1, 0.55, 0], shoulderR: [-2.6, 0.3, -0.35], elbowR: [-2.2, 0, 0], shoulderL: [-1.45, 0.1, 0.2], elbowL: [-0.25, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.3, -0.45, 0], shoulderR: [-1.7, -0.05, -0.08], elbowR: [-0.08, 0, 0], shoulderL: [0.35, 0, 0.4], elbowL: [-1.4, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.32, -0.5, 0], shoulderR: [-1.4, -0.15, -0.08], elbowR: [-0.25, 0, 0], shoulderL: [0.35, 0, 0.4], elbowL: [-1.4, 0, 0] }),
+  { legs: true });
+// Snake hand: sunk low, the hand coils by the lead knee and strikes up the middle.
+const W_SNAKE = T(P(GUARD, LEGS_SINK, { spine: [0.35, 0.2, 0] }),
+  P(LEGS_SINK, { spine: [0.6, -0.3, 0], neck: [-0.35, 0.2, 0], shoulderR: [-0.45, -0.55, 0.1], elbowR: [-1.65, 0, 0], shoulderL: [-1.2, 0.2, 0.3], elbowL: [-1.3, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.45, -0.38, 0], neck: [-0.35, 0.25, 0], shoulderR: [-1.35, 0, -0.05], elbowR: [-0.03, 0, 0], shoulderL: [-0.6, 0.3, 0.4], elbowL: [-1.8, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.42, -0.42, 0], shoulderR: [-1.3, -0.05, -0.05], elbowR: [-0.3, 0, 0], shoulderL: [-0.6, 0.3, 0.4], elbowL: [-1.8, 0, 0] }),
+  { legs: true });
+// Rising coil: the eel spirals up from behind the hip to above the head.
+const W_COIL_UP = T(P(GUARD, LEGS_SINK),
+  P(LEGS_SINK, { spine: [0.45, 0.75, 0.1], neck: [0, -0.5, 0], shoulderR: [0.35, 0.6, -0.5], elbowR: [-0.5, 0, 0], shoulderL: [-1.3, 0.3, 0.4], elbowL: [-0.9, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.1, -0.6, 0], neck: [-0.2, 0.4, 0], shoulderR: [-1.95, -0.5, -0.4], elbowR: [-0.25, 0, 0], shoulderL: [0.2, 0, 0.5], elbowL: [-0.6, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.15, -0.65, 0], shoulderR: [-2.25, -0.55, -0.4], elbowR: [-0.4, 0, 0], shoulderL: [0.2, 0, 0.5], elbowL: [-0.6, 0, 0] }),
+  { legs: true, rise: [0, 0, 0.05, 0.02], carry: 0.3 });
+// Ward-off roll: the back of the forearm rolls the water out like a turning wheel.
+const W_WARD_OFF = T(P(GUARD, LEGS_BACK, ARMS_LOW, { spine: [0.3, 0, 0] }),
+  P(LEGS_BACK, { spine: [-0.08, 0.45, 0], shoulderR: [-1.0, -0.3, 0.2], elbowR: [-1.7, 0, 0], shoulderL: [-0.6, 0.2, 0.45], elbowL: [-0.5, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.3, -0.25, 0], shoulderR: [-1.45, -0.35, -0.1], elbowR: [-1.0, 0, 0], shoulderL: [-1.35, 0.15, 0.1], elbowL: [-0.4, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.28, -0.3, 0], shoulderR: [-1.4, -0.4, -0.1], elbowR: [-1.1, 0, 0], shoulderL: [-1.3, 0.15, 0.1], elbowL: [-0.5, 0, 0] }),
+  { legs: true, carry: 0.3 });
+
+// Kicks: the crescent sweeps outside-in like a wave breaking.
+const W_CRESCENT = T(P(GUARD, { spine: [0.05, 0.3, 0] }),
+  { spine: [-0.1, 0.4, 0.1], neck: [0, -0.3, 0], shoulderL: [-1.5, 0.3, 0.9], elbowL: [-0.6, 0, 0], shoulderR: [-0.6, 0.4, -1.1], elbowR: [-0.6, 0, 0],
+    hipL: [0.15, 0, 0.1], kneeL: [-0.45, 0, 0], hipR: [1.1, 0.3, -1.05], kneeR: [-0.35, 0, 0] },
+  { spine: [-0.35, -0.35, -0.1], neck: [0.2, 0.3, 0], shoulderL: [-0.6, 0, 1.2], elbowL: [-0.4, 0, 0], shoulderR: [-1.4, -0.5, -0.4], elbowR: [-0.3, 0, 0],
+    hipL: [0.2, 0, 0.12], kneeL: [-0.5, 0, 0], hipR: [2.15, -0.3, 0.25], kneeR: [-0.03, 0, 0] },
+  { spine: [-0.25, -0.4, -0.05], shoulderL: [-0.6, 0, 1.1], elbowL: [-0.4, 0, 0], shoulderR: [-1.2, -0.6, -0.4], elbowR: [-0.4, 0, 0],
+    hipL: [0.2, 0, 0.12], kneeL: [-0.5, 0, 0], hipR: [1.5, -0.3, 0.3], kneeR: [-0.6, 0, 0] },
+  { legs: true, carry: 0.3 });
+// Low spinning sweep along the deck, palms skimming the water.
+const W_LOW_SWEEP = T(P(CROUCH, ARMS_LOW),
+  P(LEGS_DROP, { spine: [0.55, 0.6, 0.15], shoulderL: [-0.4, 0, 0.3], elbowL: [-0.2, 0, 0], shoulderR: [-0.4, 0.5, -0.6], elbowR: [-0.3, 0, 0] }),
+  { hips: [0.15, 0, 0], spine: [0.55, -0.55, 0.25], neck: [-0.2, 0.4, 0], shoulderL: [-0.3, 0, 0.35], elbowL: [-0.1, 0, 0], shoulderR: [-0.5, 0, -1.3], elbowR: [-0.2, 0, 0],
+    hipL: [1.1, 0, 0.35], kneeL: [-1.9, 0, 0], hipR: [0.35, 0.35, -1.4], kneeR: [-0.04, 0, 0] },
+  { hips: [0.15, 0, 0], spine: [0.5, -0.45, 0.2], shoulderL: [-0.3, 0, 0.4], elbowL: [-0.2, 0, 0], shoulderR: [-0.6, 0, -1.2], elbowR: [-0.3, 0, 0],
+    hipL: [1.1, 0, 0.35], kneeL: [-1.9, 0, 0], hipR: [0.3, 0.3, -1.2], kneeR: [-0.3, 0, 0] },
+  { legs: true, spin: 1 });
+// Tidal push: both arms scoop the wave up off the deck, roll it overhead and
+// drive it forward on a step. The finisher.
+const W_TIDAL_PUSH = T(P(ARMS_LOW, LEGS_SINK, { spine: [0.6, 0, 0] }),
+  P(LEGS_BACK, { spine: [-0.3, 0, 0], neck: [-0.25, 0, 0], shoulderL: [-2.85, 0, 0.45], elbowL: [-0.9, 0, 0], shoulderR: [-2.85, 0, -0.45], elbowR: [-0.9, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.4, 0, 0], neck: [-0.2, 0, 0], shoulderL: [-1.45, 0.05, 0.3], elbowL: [-0.08, 0, 0], shoulderR: [-1.45, -0.05, -0.3], elbowR: [-0.08, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.45, 0, 0], shoulderL: [-1.3, 0.05, 0.35], elbowL: [-0.3, 0, 0], shoulderR: [-1.3, -0.05, -0.35], elbowR: [-0.3, 0, 0] }),
+  { legs: true, rise: [0, 0.06, 0, 0], carry: 0.3 });
+
+/* Water secondaries. */
+// Draw and fling: the hand scoops the water off the deck, spirals it up behind
+// the head (freezing it) and hurls the shard.
+const W_DRAW_FLING = T(P(LEGS_SINK, { spine: [0.75, 0.2, 0], shoulderR: [-0.4, 0, -0.2], elbowR: [-0.1, 0, 0], shoulderL: [-0.9, 0.2, 0.4], elbowL: [-1.2, 0, 0] }),
+  P(LEGS_BACK, { spine: [-0.15, 0.7, 0.05], neck: [-0.15, -0.5, 0], shoulderR: [-2.75, 0.6, -0.5], elbowR: [-1.6, 0, 0], shoulderL: [-1.45, 0.1, 0.25], elbowL: [-0.3, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.35, -0.6, 0], neck: [-0.1, 0.4, 0], shoulderR: [-1.5, -0.2, -0.1], elbowR: [-0.04, 0, 0], shoulderL: [0.4, 0, 0.4], elbowL: [-1.3, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.4, -0.65, 0], shoulderR: [-1.2, -0.3, -0.1], elbowR: [-0.2, 0, 0], shoulderL: [0.4, 0, 0.4], elbowL: [-1.3, 0, 0] }),
+  { legs: true });
+// Snow-flower: wrists cross overhead, then the hands burst down and out in a fan.
+const W_SNOW_FLOWER = T(P(ARMS_LOW, LEGS_HORSE),
+  P(LEGS_TALL, { spine: [-0.25, 0, 0], neck: [-0.3, 0, 0], shoulderL: [-2.75, 0.45, -0.2], elbowL: [-0.5, 0, 0], shoulderR: [-2.75, -0.45, 0.2], elbowR: [-0.5, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.3, 0, 0], shoulderL: [-1.35, 0, 0.75], elbowL: [-0.05, 0, 0], shoulderR: [-1.35, 0, -0.75], elbowR: [-0.05, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.28, 0, 0], shoulderL: [-1.1, 0, 0.95], elbowL: [-0.25, 0, 0], shoulderR: [-1.1, 0, -0.95], elbowR: [-0.25, 0, 0] }),
+  { legs: true, rise: [0, 0.05, 0, 0] });
+// Undercurrent: step in, sink both palms onto the water, haul it back to the hips.
+const W_UNDERCURRENT = T(P(LEGS_FRONT, { spine: [0.5, 0, 0], shoulderL: [-1.05, 0, 0.2], elbowL: [-0.1, 0, 0], shoulderR: [-1.05, 0, -0.2], elbowR: [-0.1, 0, 0] }),
+  P(LEGS_SINK, { spine: [0.75, 0, 0], neck: [-0.4, 0, 0], shoulderL: [-0.85, 0, 0.55], elbowL: [-0.05, 0, 0], shoulderR: [-0.85, 0, -0.55], elbowR: [-0.05, 0, 0] }),
+  P(LEGS_BACK, ARMS_CHAMBER, { spine: [-0.2, 0, 0], neck: [0.1, 0, 0] }),
+  P(LEGS_BACK, ARMS_CHAMBER, { spine: [-0.15, 0, 0], elbowL: [-1.9, 0, 0], elbowR: [-1.9, 0, 0] }),
+  { legs: true, carry: 0.15 });
+// Bucket lift: scoop between the feet, hug the ball to the chest, lob it overhead.
+const W_BUCKET = T(P(LEGS_HORSE, { spine: [0.8, 0, 0], neck: [-0.4, 0, 0], shoulderL: [0.05, 0, 0.15], elbowL: [-0.3, 0, 0], shoulderR: [0.05, 0, -0.15], elbowR: [-0.3, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.05, 0, 0], shoulderL: [-1.2, 0.5, 0.2], elbowL: [-1.5, 0, 0], shoulderR: [-1.2, -0.5, -0.2], elbowR: [-1.5, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.22, 0, 0], neck: [-0.3, 0, 0], shoulderL: [-2.5, 0.1, 0.3], elbowL: [-0.2, 0, 0], shoulderR: [-2.5, -0.1, -0.3], elbowR: [-0.2, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.1, 0, 0], shoulderL: [-2.0, 0.1, 0.4], elbowL: [-0.3, 0, 0], shoulderR: [-2.0, -0.1, -0.4], elbowR: [-0.3, 0, 0] }),
+  { legs: true, rise: [0, 0, 0.08, 0] });
+// Frost line (setup): arms rise, then the body drops into a flat drop stance and
+// the palm skims the deck forward, laying the ice; held while it runs.
+const W_FROST_LINE = T(P(ARMS_LIFT, LEGS_TALL, { spine: [-0.15, 0, 0] }),
+  P(LEGS_SINK, { spine: [0.5, 0.55, 0.1], neck: [-0.3, -0.3, 0], shoulderR: [0.6, 0.3, -0.45], elbowR: [-0.4, 0, 0], shoulderL: [-1.5, 0.2, 0.5], elbowL: [-0.6, 0, 0] }),
+  P(LEGS_DROP, { spine: [0.85, -0.2, 0], neck: [-0.55, 0.15, 0], shoulderR: [-0.75, -0.08, -0.1], elbowR: [-0.04, 0, 0], shoulderL: [-0.35, 0, 0.55], elbowL: [-0.3, 0, 0] }),
+  P(LEGS_DROP, { spine: [0.82, -0.2, 0], neck: [-0.5, 0.15, 0], shoulderR: [-0.8, -0.1, -0.1], elbowR: [-0.15, 0, 0], shoulderL: [-0.35, 0, 0.55], elbowL: [-0.3, 0, 0] }),
+  { legs: true, carry: 0.08 });
+
+/* ---------------- Earth: Hung Gar ---------------- */
+
+// Tiger claw: the claw cocks by the ear in the horse and rakes down-forward on a bow step.
+const E_TIGER = T(P(GUARD, LEGS_HORSE),
+  P(LEGS_HORSE, { spine: [0, 0.5, 0], neck: [0, -0.35, 0], shoulderR: [-1.95, 0.45, -0.75], elbowR: [-2.0, 0, 0], shoulderL: [-1.3, 0.1, 0.3], elbowL: [-1.1, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.35, -0.45, 0], neck: [-0.15, 0.3, 0], shoulderR: [-1.35, -0.15, -0.1], elbowR: [-0.35, 0, 0], shoulderL: [0.4, 0, 0.35], elbowL: [-2.0, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.45, -0.5, 0], shoulderR: [-1.0, -0.2, -0.1], elbowR: [-0.6, 0, 0], shoulderL: [0.4, 0, 0.35], elbowL: [-2.0, 0, 0] }),
+  { legs: true, carry: 0.3 });
+// Stamp-launch: knee up, the stamp kicks the rock up to the chest, the palm launches it.
+const E_STAMP_LAUNCH = T(P(LEGS_CHAMBER_R, { spine: [-0.05, 0.1, 0], hipR: [1.6, 0, -0.2], kneeR: [-2.15, 0, 0], shoulderL: [-1.1, 0, 0.3], elbowL: [-1.3, 0, 0], shoulderR: [-1.1, 0, -0.3], elbowR: [-1.3, 0, 0] }),
+  P(LEGS_STOMP_R, { spine: [0.05, 0.45, 0], shoulderL: [-0.95, 0.3, 0.3], elbowL: [-2.0, 0, 0], shoulderR: [-0.5, 0.5, -0.35], elbowR: [-2.1, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.3, -0.5, 0], shoulderR: [-1.55, -0.1, -0.05], elbowR: [-0.04, 0, 0], shoulderL: [0.45, 0, 0.3], elbowL: [-2.0, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.32, -0.55, 0], shoulderR: [-1.5, -0.15, -0.05], elbowR: [-0.25, 0, 0], shoulderL: [0.45, 0, 0.3], elbowL: [-2.0, 0, 0] }),
+  { legs: true });
+// Overhead hurl: the rock held high in both hands, hurled down off one arm.
+const E_HURL = T(P(ARMS_LIFT, LEGS_HORSE),
+  P(ARMS_OVERHEAD, LEGS_BACK, { spine: [-0.32, 0.3, 0], neck: [-0.3, 0, 0], shoulderR: [-3.0, 0.4, -0.3], elbowR: [-0.9, 0, 0], shoulderL: [-2.9, -0.2, 0.2], elbowL: [-0.9, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.55, -0.35, 0], shoulderR: [-1.3, -0.1, -0.1], elbowR: [-0.04, 0, 0], shoulderL: [0.35, 0, 0.45], elbowL: [-0.6, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.6, -0.4, 0], shoulderR: [-1.0, -0.15, -0.1], elbowR: [-0.2, 0, 0], shoulderL: [0.35, 0, 0.45], elbowL: [-0.6, 0, 0] }),
+  { legs: true });
+// Skim: low in the horse, the arm swings back and whips across at knee height.
+const E_SKIM = T(P(CROUCH, ARMS_GUARD_HIGH),
+  P(LEGS_SINK, { spine: [0.45, 0.75, 0.1], neck: [0, -0.5, 0], shoulderR: [0.6, 0.75, -0.65], elbowR: [-0.3, 0, 0], shoulderL: [-1.1, 0.2, 0.4], elbowL: [-1.4, 0, 0] }),
+  P(LEGS_SINK, { spine: [0.5, -0.6, 0.05], neck: [-0.2, 0.45, 0], shoulderR: [-1.0, -0.65, -0.4], elbowR: [-0.04, 0, 0], shoulderL: [0.2, 0, 0.6], elbowL: [-0.8, 0, 0] }),
+  P(LEGS_SINK, { spine: [0.45, -0.75, 0.05], shoulderR: [-0.85, -0.85, -0.35], elbowR: [-0.25, 0, 0], shoulderL: [0.2, 0, 0.6], elbowL: [-0.8, 0, 0] }),
+  { legs: true, carry: 0.3 });
+// Hammer stamp: stamp and drive the fist down into the deck, popping stones up.
+const E_HAMMER = T(P(GUARD, LEGS_CHAMBER_R, { hipR: [1.5, 0, -0.2], kneeR: [-2.1, 0, 0] }),
+  P(LEGS_CHAMBER_R, { spine: [-0.2, 0.3, 0], hipR: [1.6, 0, -0.2], kneeR: [-2.15, 0, 0], shoulderR: [-2.9, 0.3, -0.3], elbowR: [-1.1, 0, 0], shoulderL: [-1.2, 0.2, 0.4], elbowL: [-1.2, 0, 0] }),
+  P(LEGS_STOMP_R, { spine: [0.75, -0.15, 0], neck: [-0.4, 0, 0], shoulderR: [-0.75, -0.05, -0.15], elbowR: [-0.04, 0, 0], shoulderL: [-0.5, 0, 0.6], elbowL: [-1.0, 0, 0] }),
+  P(LEGS_STOMP_R, { spine: [0.7, -0.15, 0], shoulderR: [-0.7, -0.05, -0.15], elbowR: [-0.2, 0, 0], shoulderL: [-0.5, 0, 0.6], elbowL: [-1.0, 0, 0] }),
+  { legs: true });
+
+// Kicks: the stamp kick drives the heel at knee height, claws up.
+const E_STAMP_KICK = T(P(GUARD, LEGS_HORSE),
+  P(LEGS_CHAMBER_R, { spine: [-0.05, -0.35, 0], hipR: [1.55, -0.35, 0.15], kneeR: [-2.2, 0, 0], shoulderL: [-1.35, 0.2, 0.4], elbowL: [-1.3, 0, 0], shoulderR: [-1.6, 0.3, -0.5], elbowR: [-1.6, 0, 0] }),
+  { spine: [-0.3, -0.6, 0.2], neck: [0.1, 0.5, 0], shoulderL: [-1.5, 0.2, 0.5], elbowL: [-1.1, 0, 0], shoulderR: [-1.7, 0.4, -0.8], elbowR: [-1.4, 0, 0],
+    hipL: [0.25, 0, 0.12], kneeL: [-0.7, 0, 0], hipR: [1.15, -0.45, -0.75], kneeR: [-0.03, 0, 0] },
+  { spine: [-0.25, -0.55, 0.15], shoulderL: [-1.4, 0.2, 0.5], elbowL: [-1.2, 0, 0], shoulderR: [-1.6, 0.4, -0.8], elbowR: [-1.5, 0, 0],
+    hipL: [0.25, 0, 0.12], kneeL: [-0.7, 0, 0], hipR: [1.0, -0.4, -0.6], kneeR: [-0.4, 0, 0] },
+  { legs: true });
+// Turning backfist: spin in the horse, the fist swings out like a thrown rock.
+const E_BACKFIST = T(P(GUARD, LEGS_HORSE, { spine: [0.1, 0.4, 0] }),
+  P(LEGS_HORSE, { spine: [0.15, -0.6, 0], neck: [0, 0.4, 0], shoulderR: [-1.3, -0.95, 0.25], elbowR: [-1.9, 0, 0], shoulderL: [-0.9, 0.3, 0.3], elbowL: [-1.8, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.2, 0.45, 0], neck: [0, -0.3, 0], shoulderR: [-1.5, 0.7, -0.9], elbowR: [-0.04, 0, 0], shoulderL: [0.35, 0, 0.35], elbowL: [-2.0, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.18, 0.55, 0], shoulderR: [-1.4, 0.85, -1.0], elbowR: [-0.3, 0, 0], shoulderL: [0.35, 0, 0.35], elbowL: [-2.0, 0, 0] }),
+  { legs: true, spin: 1 });
+// Mountain splitter: an axe kick that lands in a horse as both fists pound the deck.
+const E_SPLITTER = T(P(GUARD, LEGS_BACK),
+  P(ARMS_OVERHEAD, { spine: [-0.35, 0, 0], neck: [-0.2, 0, 0], hipL: [0.2, 0, 0.12], kneeL: [-0.45, 0, 0], hipR: [2.5, 0, -0.15], kneeR: [-0.05, 0, 0] }),
+  P(LEGS_STOMP_R, { spine: [0.6, 0, 0], neck: [-0.35, 0, 0], shoulderL: [-0.55, 0, 0.18], elbowL: [-0.05, 0, 0], shoulderR: [-0.55, 0, -0.18], elbowR: [-0.05, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.55, 0, 0], shoulderL: [-0.5, 0, 0.2], elbowL: [-0.2, 0, 0], shoulderR: [-0.5, 0, -0.2], elbowR: [-0.2, 0, 0] }),
+  { legs: true, rise: [0, 0.18, 0, 0], carry: 0.1 });
+
+/* Earth secondaries. */
+// Twin bridge fists: from the deep horse, one fist high and one low, both out.
+const E_TWIN_FISTS = T(P(GUARD, LEGS_HORSE),
+  P(ARMS_CHAMBER, LEGS_HORSE, { spine: [-0.08, 0.1, 0], hips: [0.1, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.28, -0.15, 0], shoulderL: [-1.85, 0.1, 0.12], elbowL: [-0.04, 0, 0], shoulderR: [-1.2, -0.1, -0.12], elbowR: [-0.04, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.25, -0.15, 0], shoulderL: [-1.8, 0.1, 0.12], elbowL: [-0.3, 0, 0], shoulderR: [-1.15, -0.1, -0.12], elbowR: [-0.3, 0, 0] }),
+  { legs: true });
+// Raise the mountain: palms press down, the stamp, then the palms carry the wall up.
+const E_RAISE = T(P(LEGS_BACK, { spine: [0.2, 0, 0], shoulderL: [-0.7, 0, 0.35], elbowL: [-0.7, 0, 0], shoulderR: [-0.7, 0, -0.35], elbowR: [-0.7, 0, 0] }),
+  P(LEGS_CHAMBER_R, { spine: [0.35, 0, 0], hipR: [1.5, 0, -0.2], kneeR: [-2.1, 0, 0], shoulderL: [-0.45, 0, 0.45], elbowL: [-0.4, 0, 0], shoulderR: [-0.45, 0, -0.45], elbowR: [-0.4, 0, 0] }),
+  P(LEGS_HORSE, { spine: [-0.15, 0, 0], neck: [-0.2, 0, 0], shoulderL: [-1.95, 0, 0.35], elbowL: [-0.9, 0, 0], shoulderR: [-1.95, 0, -0.35], elbowR: [-0.9, 0, 0] }),
+  P(LEGS_HORSE, { spine: [-0.1, 0, 0], shoulderL: [-2.1, 0, 0.4], elbowL: [-0.8, 0, 0], shoulderR: [-2.1, 0, -0.4], elbowR: [-0.8, 0, 0] }),
+  { legs: true, carry: 0.1 });
+// Rolling push: shoulder down behind the boulder, both palms shove it along the deck.
+const E_ROLL_PUSH = T(P(CROUCH, ARMS_CHAMBER),
+  P(LEGS_SINK, { spine: [0.55, 0.35, 0], neck: [-0.3, -0.2, 0], shoulderL: [-0.5, 0.3, 0.3], elbowL: [-1.9, 0, 0], shoulderR: [0.2, 0.3, -0.3], elbowR: [-1.8, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.65, -0.1, 0], neck: [-0.45, 0, 0], shoulderL: [-1.0, 0.1, 0.2], elbowL: [-0.06, 0, 0], shoulderR: [-1.0, -0.1, -0.2], elbowR: [-0.06, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.6, -0.1, 0], shoulderL: [-0.9, 0.1, 0.25], elbowL: [-0.3, 0, 0], shoulderR: [-0.9, -0.1, -0.25], elbowR: [-0.3, 0, 0] }),
+  { legs: true });
+// Shoulder heave: dig under the rock at the right hip, heave it over the shoulder.
+const E_HEAVE = T(P(LEGS_HORSE, { spine: [0.4, 0, 0] }),
+  P(LEGS_SINK, { spine: [0.65, 0.75, 0.2], neck: [-0.3, -0.4, 0], shoulderL: [-0.5, -0.6, 0.0], elbowL: [-0.4, 0, 0], shoulderR: [0.25, 0.4, -0.3], elbowR: [-0.4, 0, 0] }),
+  P(LEGS_BOW, { spine: [-0.15, -0.5, 0], neck: [-0.3, 0.3, 0], shoulderL: [-2.55, -0.2, 0.3], elbowL: [-0.4, 0, 0], shoulderR: [-2.65, -0.3, -0.25], elbowR: [-0.3, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.1, -0.55, 0], shoulderL: [-2.1, -0.2, 0.35], elbowL: [-0.5, 0, 0], shoulderR: [-2.2, -0.3, -0.3], elbowR: [-0.4, 0, 0] }),
+  { legs: true, rise: [0, 0, 0.06, 0] });
+// Stone shackle (setup): stamp with fists crossed, then rip them apart and down
+// to the hips: the cuffs slam shut round their ankles.
+const E_SHACKLE = T(P(GUARD, LEGS_CHAMBER_R, { hipR: [1.5, 0, -0.2], kneeR: [-2.1, 0, 0] }),
+  P(LEGS_STOMP_R, { spine: [0.15, 0, 0], shoulderL: [-1.05, 0.55, 0.0], elbowL: [-1.9, 0, 0], shoulderR: [-1.05, -0.55, 0.0], elbowR: [-1.9, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.45, 0, 0], neck: [-0.3, 0, 0], shoulderL: [-0.45, 0, 0.9], elbowL: [-0.25, 0, 0], shoulderR: [-0.45, 0, -0.9], elbowR: [-0.25, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.42, 0, 0], shoulderL: [-0.4, 0, 0.85], elbowL: [-0.4, 0, 0], shoulderR: [-0.4, 0, -0.85], elbowR: [-0.4, 0, 0] }),
+  { legs: true, carry: 0.08 });
+
+/* ---------------- Air: Baguazhang ---------------- */
+
+// Single palm change: the right palm threads out over the left forearm as the body unwinds.
+const A_THREAD = T(P(GUARD, LEGS_TOE_IN, { hips: [0, 0.4, 0] }),
+  P(LEGS_TOE_IN, { hips: [0, 0.5, 0], spine: [0.05, 0.35, 0.05], neck: [0, -0.2, 0], shoulderR: [-1.05, -0.75, 0.2], elbowR: [-1.9, 0, 0], shoulderL: [-1.5, 0.3, 0.4], elbowL: [-0.6, 0, 0] }),
+  P(LEGS_FRONT, { hips: [0, -0.2, 0], spine: [0.12, -0.45, 0], neck: [0, 0.3, 0], shoulderR: [-1.7, -0.06, -0.1], elbowR: [-0.04, 0, 0], shoulderL: [-0.8, 0.5, 0.3], elbowL: [-1.7, 0, 0] }),
+  P(LEGS_FRONT, { hips: [0, -0.25, 0], spine: [0.1, -0.55, 0], shoulderR: [-1.6, -0.2, -0.1], elbowR: [-0.25, 0, 0], shoulderL: [-0.8, 0.5, 0.3], elbowL: [-1.7, 0, 0] }),
+  { legs: true, carry: 0.3 });
+// Sword fingers: two fingers cocked at the temple, the other hand forward; they swap.
+const A_SWORD = T(P(GUARD, LEGS_CAT),
+  P(LEGS_CAT, { spine: [0.05, 0.35, 0], shoulderR: [-2.25, 0.5, -0.5], elbowR: [-2.3, 0, 0], shoulderL: [-1.45, 0.1, 0.3], elbowL: [-0.2, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.12, -0.35, 0], shoulderR: [-1.75, -0.05, -0.05], elbowR: [-0.02, 0, 0], shoulderL: [-2.65, 0, 0.55], elbowL: [-1.0, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.1, -0.35, 0], shoulderR: [-1.7, -0.1, -0.05], elbowR: [-0.2, 0, 0], shoulderL: [-2.6, 0, 0.55], elbowL: [-1.0, 0, 0] }),
+  { legs: true });
+// Spinning dart: half-turn away, then the backhand fling.
+const A_SPIN_DART = T(P(GUARD, LEGS_TOE_IN),
+  P(LEGS_TOE_IN, { hips: [0, -0.5, 0], spine: [0.05, -0.6, 0], neck: [0, 0.4, 0], shoulderR: [-1.4, -0.95, 0.3], elbowR: [-1.7, 0, 0], shoulderL: [-0.8, 0.2, 0.5], elbowL: [-1.2, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.1, 0.05, 0], shoulderR: [-1.6, 0.35, -0.5], elbowR: [-0.04, 0, 0], shoulderL: [0.2, 0, 0.7], elbowL: [-0.6, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.08, 0.15, 0], shoulderR: [-1.5, 0.5, -0.6], elbowR: [-0.25, 0, 0], shoulderL: [0.2, 0, 0.7], elbowL: [-0.6, 0, 0] }),
+  { legs: true, carry: 0.3 });
+// Crescent palm: walk the circle, the palm opens high behind and carves the arc.
+const A_CRESCENT_PALM = T(P(GUARD, LEGS_TOE_IN),
+  P(LEGS_TOE_IN, { hips: [0, 0.55, 0], spine: [-0.05, 0.75, 0.1], neck: [0, -0.5, 0], shoulderR: [-2.0, 1.0, -1.3], elbowR: [-0.4, 0, 0], shoulderL: [-1.2, 0.2, 0.4], elbowL: [-1.1, 0, 0] }),
+  P(LEGS_FRONT, { hips: [0, -0.35, 0], spine: [0.12, -0.95, 0.05], neck: [0, 0.6, 0], shoulderR: [-1.5, -0.95, -0.5], elbowR: [-0.12, 0, 0], shoulderL: [0.2, 0, 0.8], elbowL: [-0.4, 0, 0] }),
+  P(LEGS_FRONT, { hips: [0, -0.4, 0], spine: [0.1, -1.05, 0.05], shoulderR: [-1.35, -1.15, -0.4], elbowR: [-0.3, 0, 0], shoulderL: [0.2, 0, 0.8], elbowL: [-0.4, 0, 0] }),
+  { legs: true, carry: 0.35 });
+// Rising crescent: from low across the body to high outside, lifting onto the toes.
+const A_RISING_PALM = T(P(GUARD, LEGS_SINK),
+  P(LEGS_SINK, { spine: [0.4, -0.5, 0], neck: [-0.2, 0.3, 0], shoulderR: [-0.45, -0.6, 0.2], elbowR: [-0.6, 0, 0], shoulderL: [-1.2, 0.3, 0.5], elbowL: [-0.9, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.18, 0.3, 0], neck: [-0.25, -0.2, 0], shoulderR: [-2.3, 0.45, -0.65], elbowR: [-0.15, 0, 0], shoulderL: [-0.3, 0, 0.6], elbowL: [-0.4, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.2, 0.35, 0], shoulderR: [-2.5, 0.55, -0.75], elbowR: [-0.3, 0, 0], shoulderL: [-0.3, 0, 0.6], elbowL: [-0.4, 0, 0] }),
+  { legs: true, rise: [0, 0, 0.1, 0.03], carry: 0.3 });
+
+// Kicks: the hook kick goes out past them and reaps back with the heel.
+const A_HOOK_KICK = T(P(GUARD, LEGS_TOE_IN),
+  P(ARMS_GUARD_HIGH, LEGS_CHAMBER_R, { spine: [-0.1, -0.3, 0.1], hipR: [1.7, -0.4, 0.2], kneeR: [-2.1, 0, 0] }),
+  { spine: [-0.55, -0.3, 0.45], neck: [0.3, 0.35, 0], shoulderL: [-0.6, 0, 1.25], elbowL: [-0.4, 0, 0], shoulderR: [-0.8, 0, -1.1], elbowR: [-0.5, 0, 0],
+    hipL: [0.2, 0, 0.12], kneeL: [-0.45, 0, 0], hipR: [1.75, 0.35, -1.1], kneeR: [-0.75, 0, 0] },
+  { spine: [-0.45, -0.25, 0.35], shoulderL: [-0.6, 0, 1.15], elbowL: [-0.5, 0, 0], shoulderR: [-0.8, 0, -1.0], elbowR: [-0.6, 0, 0],
+    hipL: [0.2, 0, 0.12], kneeL: [-0.45, 0, 0], hipR: [1.4, 0.4, -0.9], kneeR: [-1.3, 0, 0] },
+  { legs: true, rise: [0, 0.06, 0.14, 0.06] });
+// Tornado kick: launch off a turning step, the round kick snaps out at the top of the spin.
+const A_TORNADO = T(P(GUARD, LEGS_TOE_IN, { spine: [0.05, 0.5, 0] }),
+  P(ARMS_WIDE, LEGS_TUCK, { spine: [0.1, 0.6, 0.1], neck: [0, -0.5, 0] }),
+  { spine: [-0.4, -0.75, 0.5], neck: [0.25, 0.6, 0], shoulderL: [-1.1, 0.4, 0.4], elbowL: [-1.7, 0, 0], shoulderR: [-0.3, 0, -1.2], elbowR: [-0.3, 0, 0],
+    hipL: [1.2, 0, 0.15], kneeL: [-2.0, 0, 0], hipR: [1.55, 0.55, -1.35], kneeR: [-0.03, 0, 0] },
+  P(ARMS_WIDE, LEGS_TUCK, { spine: [-0.1, -0.3, 0.15] }),
+  { legs: true, spin: 1, rise: [0, 0.3, 0.62, 0.3] });
+// Scissor flying kick: both legs scissor at the top of a spinning leap.
+const A_SCISSOR = T(P(CROUCH, ARMS_WIDE),
+  P(ARMS_LIFT, LEGS_TUCK, { spine: [0.2, 0.4, 0] }),
+  { spine: [-0.5, -0.2, 0.2], neck: [0.3, 0.1, 0], shoulderL: [-0.4, 0, 1.3], elbowL: [-0.3, 0, 0], shoulderR: [-0.4, 0, -1.3], elbowR: [-0.3, 0, 0],
+    hipL: [-0.45, 0, 0.15], kneeL: [-1.3, 0, 0], hipR: [2.2, 0, -0.1], kneeR: [-0.02, 0, 0] },
+  { spine: [-0.35, -0.1, 0.1], shoulderL: [-0.5, 0, 1.2], elbowL: [-0.4, 0, 0], shoulderR: [-0.5, 0, -1.2], elbowR: [-0.4, 0, 0],
+    hipL: [0.6, 0, 0.12], kneeL: [-1.6, 0, 0], hipR: [1.6, 0, -0.1], kneeR: [-0.6, 0, 0] },
+  { legs: true, spin: 1, rise: [0, 0.35, 0.72, 0.32] });
+
+/* Air secondaries. */
+// Storm wheel: the arms wheel up overhead and both palms bring the storm down and out.
+const A_STORM = T(P(ARMS_WIDE, LEGS_HORSE),
+  P(ARMS_OVERHEAD, LEGS_TALL, { spine: [-0.25, 0, 0], neck: [-0.3, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.25, 0, 0], shoulderL: [-1.5, 0, 0.5], elbowL: [-0.12, 0, 0], shoulderR: [-1.5, 0, -0.5], elbowR: [-0.12, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.22, 0, 0], shoulderL: [-1.4, 0, 0.6], elbowL: [-0.3, 0, 0], shoulderR: [-1.4, 0, -0.6], elbowR: [-0.3, 0, 0] }),
+  { legs: true, spin: 1, rise: [0, 0.08, 0, 0] });
+// Wind wheel: arms cross low, then sweep up and open in a full circle round the body.
+const A_WHEEL = T(P(GUARD, LEGS_HORSE),
+  P(LEGS_SINK, { spine: [0.45, 0, 0], shoulderL: [-0.7, 0.65, -0.1], elbowL: [-0.3, 0, 0], shoulderR: [-0.7, -0.65, 0.1], elbowR: [-0.3, 0, 0] }),
+  P(LEGS_HORSE, { spine: [-0.12, 0, 0], neck: [-0.2, 0, 0], shoulderL: [-2.3, 0, 1.15], elbowL: [-0.15, 0, 0], shoulderR: [-2.3, 0, -1.15], elbowR: [-0.15, 0, 0] }),
+  P(LEGS_HORSE, { spine: [-0.08, 0, 0], shoulderL: [-1.6, 0, 1.35], elbowL: [-0.3, 0, 0], shoulderR: [-1.6, 0, -1.35], elbowR: [-0.3, 0, 0] }),
+  { legs: true, spin: 1 });
+// Double palm: elbows out, palms at the chest, the toe-in turn unwinds into a two-palm push.
+const A_TWIN = T(P(GUARD, LEGS_TOE_IN, { hips: [0, 0.4, 0] }),
+  P(LEGS_BACK, { hips: [0, 0.35, 0], spine: [-0.08, 0.4, 0], shoulderL: [-0.8, 0.5, 0.75], elbowL: [-2.2, 0, 0], shoulderR: [-0.8, -0.5, -0.75], elbowR: [-2.2, 0, 0] }),
+  P(LEGS_BOW, { hips: [0, -0.1, 0], spine: [0.28, -0.1, 0], shoulderL: [-1.6, -0.1, 0.25], elbowL: [-0.04, 0, 0], shoulderR: [-1.6, 0.1, -0.25], elbowR: [-0.04, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.25, -0.1, 0], shoulderL: [-1.55, -0.1, 0.3], elbowL: [-0.3, 0, 0], shoulderR: [-1.55, 0.1, -0.3], elbowR: [-0.3, 0, 0] }),
+  { legs: true, carry: 0.32 });
+// Whirling cyclone: two full turns, one arm up and one down, lifting off the deck.
+const A_CYCLONE = T(P(ARMS_WIDE, LEGS_HORSE),
+  P(LEGS_SINK, { spine: [0.35, 0.6, 0], shoulderL: [-0.4, 0, 1.0], elbowL: [-0.4, 0, 0], shoulderR: [-2.4, 0, -0.6], elbowR: [-0.4, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.1, -0.3, 0.12], shoulderL: [-2.7, 0, 0.6], elbowL: [-0.2, 0, 0], shoulderR: [-0.35, 0, -1.1], elbowR: [-0.2, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.05, -0.2, 0], shoulderL: [-2.2, 0, 0.8], elbowL: [-0.3, 0, 0], shoulderR: [-0.5, 0, -1.1], elbowR: [-0.3, 0, 0] }),
+  { legs: true, spin: 2, rise: [0, 0.08, 0.2, 0.05] });
+// Sky hook (setup): "hold up the sky": one palm scoops up from the deck to
+// overhead while the other presses down, lifting the target with the wind.
+const A_SKY_HOOK = T(P(GUARD, LEGS_HORSE),
+  P(LEGS_SINK, { spine: [0.6, 0.3, 0], neck: [-0.3, 0, 0], shoulderR: [0.25, 0.2, -0.3], elbowR: [-0.3, 0, 0], shoulderL: [-1.1, 0, 0.4], elbowL: [-0.8, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.22, -0.1, 0], neck: [-0.35, 0, 0], shoulderR: [-2.95, -0.1, -0.25], elbowR: [-0.1, 0, 0], shoulderL: [-0.15, 0, 0.45], elbowL: [-0.2, 0, 0] }),
+  P(LEGS_TALL, { spine: [-0.2, -0.1, 0], shoulderR: [-2.9, -0.1, -0.3], elbowR: [-0.3, 0, 0], shoulderL: [-0.15, 0, 0.45], elbowL: [-0.2, 0, 0] }),
+  { legs: true, rise: [0, 0, 0.14, 0.05], carry: 0.1 });
+
+// Ember Spray. Flicking fan: the hand starts at the far hip and snaps open
+// across the body, fingers spread, so the embers fan out from the fingertips.
+const F_FLICK_FAN = T(P(GUARD, LEGS_CAT, { spine: [0.05, -0.2, 0] }),
+  P(LEGS_CAT, { spine: [0.15, -0.55, 0.1], neck: [0, 0.4, 0], shoulderR: [-0.6, -1.0, 0.1], elbowR: [-2.0, 0, 0], shoulderL: [-1.2, 0.2, 0.3], elbowL: [-1.6, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.12, 0.45, -0.05], neck: [0, -0.35, 0], shoulderR: [-1.45, 0.55, -0.7], elbowR: [-0.08, 0, 0], shoulderL: [0.3, 0, 0.35], elbowL: [-2.0, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.1, 0.55, -0.05], shoulderR: [-1.3, 0.8, -0.85], elbowR: [-0.2, 0, 0], shoulderL: [0.3, 0, 0.35], elbowL: [-2.0, 0, 0] }),
+  { legs: true, carry: 0.2 });
+// Twin sparks: both hands drop to the hips, then push out together and burst
+// open, a sunk horse stance taking the kick of it.
+const F_TWIN_SPARK = T(P(GUARD, LEGS_BACK),
+  P(LEGS_HORSE, ARMS_CHAMBER, { spine: [0.2, 0.15, 0], neck: [-0.1, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.3, -0.2, 0], neck: [-0.15, 0.1, 0], shoulderL: [-1.45, 0.35, 0.45], elbowL: [-0.05, 0, 0], shoulderR: [-1.5, -0.3, -0.45], elbowR: [-0.05, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.28, -0.25, 0], shoulderL: [-1.35, 0.5, 0.6], elbowL: [-0.2, 0, 0], shoulderR: [-1.4, -0.45, -0.6], elbowR: [-0.2, 0, 0] }),
+  { legs: true });
+
+// Stone Fist. Drilling punch: a stomp into horse, the fist screws out from
+// the hip as the rear foot slams, the other hand guards the chest.
+const E_DRILL = T(P(GUARD, LEGS_BACK, { spine: [0.05, 0.25, 0] }),
+  P(LEGS_STOMP_R, { hips: [0.08, 0.35, 0], spine: [0.15, 0.55, 0], neck: [0, -0.4, 0], shoulderR: [0.5, 0, -0.25], elbowR: [-2.2, 0, 0], shoulderL: [-1.3, 0.5, 0.2], elbowL: [-1.7, 0, 0] }),
+  P(LEGS_HORSE, { hips: [0.05, -0.3, 0], spine: [0.2, -0.6, 0], neck: [-0.05, 0.4, 0], shoulderR: [-1.58, -0.05, -0.05], elbowR: [-0.02, 0, 0], shoulderL: [-0.9, 0.7, 0.1], elbowL: [-2.0, 0, 0] }),
+  P(LEGS_HORSE, { spine: [0.22, -0.65, 0], shoulderR: [-1.52, -0.1, -0.05], elbowR: [-0.15, 0, 0], shoulderL: [-0.9, 0.7, 0.1], elbowL: [-2.0, 0, 0] }),
+  { legs: true, carry: 0.12 });
+// Bridge arm: the forearm swings up from the knee like a hinged gate, rock
+// riding the outside of the arm, and the whole body rises behind it.
+const E_BRIDGE = T(P(GUARD, LEGS_HORSE),
+  P(LEGS_SINK, { spine: [0.5, 0.4, 0.1], neck: [-0.3, -0.2, 0], shoulderR: [0.1, 0.2, -0.35], elbowR: [-0.6, 0, 0], shoulderL: [-1.0, 0.3, 0.3], elbowL: [-1.9, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.05, -0.45, 0], neck: [-0.2, 0.3, 0], shoulderR: [-1.9, -0.15, -0.25], elbowR: [-1.35, 0, 0], shoulderL: [0.25, 0, 0.4], elbowL: [-2.0, 0, 0] }),
+  P(LEGS_BOW, { spine: [0.0, -0.5, 0], shoulderR: [-2.1, -0.2, -0.25], elbowR: [-1.2, 0, 0], shoulderL: [0.25, 0, 0.4], elbowL: [-2.0, 0, 0] }),
+  { legs: true, rise: [0, 0, 0.06, 0.02] });
+
+// Gravel Spray. Ground scoop: drop low, the palm drags through the dirt and
+// flings the gravel up and forward in one sweep.
+const E_SCOOP = T(P(GUARD, LEGS_BACK),
+  P(LEGS_DROP, { spine: [0.75, 0.3, 0.1], neck: [-0.45, -0.2, 0], shoulderR: [-0.3, 0.2, -0.2], elbowR: [-0.15, 0, 0], shoulderL: [-0.8, 0.3, 0.4], elbowL: [-1.3, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.1, -0.4, 0], neck: [-0.1, 0.3, 0], shoulderR: [-1.95, -0.15, -0.2], elbowR: [-0.1, 0, 0], shoulderL: [0.3, 0, 0.45], elbowL: [-1.8, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.0, -0.45, 0], shoulderR: [-2.2, -0.2, -0.2], elbowR: [-0.3, 0, 0], shoulderL: [0.3, 0, 0.45], elbowL: [-1.8, 0, 0] }),
+  { legs: true, carry: 0.25 });
+// Side fling: a low sidearm whip, the gravel thrown flat from knee height.
+const E_SIDE_FLING = T(P(GUARD, LEGS_HORSE, { spine: [0.1, 0.4, 0] }),
+  P(LEGS_SINK, { hips: [0, 0.4, 0], spine: [0.55, 0.8, 0.2], neck: [-0.2, -0.6, 0], shoulderR: [-0.2, 0.9, -1.2], elbowR: [-0.5, 0, 0], shoulderL: [-1.1, 0.3, 0.3], elbowL: [-1.5, 0, 0] }),
+  P(LEGS_BOW, { hips: [0, -0.35, 0], spine: [0.35, -0.75, -0.1], neck: [-0.1, 0.55, 0], shoulderR: [-1.15, -0.6, -0.9], elbowR: [-0.1, 0, 0], shoulderL: [0.3, 0, 0.5], elbowL: [-1.9, 0, 0] }),
+  P(LEGS_BOW, { hips: [0, -0.4, 0], spine: [0.3, -0.9, -0.1], shoulderR: [-1.0, -0.9, -0.6], elbowR: [-0.35, 0, 0], shoulderL: [0.3, 0, 0.5], elbowL: [-1.9, 0, 0] }),
+  { legs: true, carry: 0.2 });
+
+// Cyclone Sweep. Circle-walk palm: step round on toed-in feet, the palm
+// held flat and level, then the waist unwinds and the palm cuts the circle.
+const A_CIRCLE_PALM = T(P(GUARD, LEGS_TOE_IN, { hips: [0, 0.3, 0], spine: [0, 0.3, 0] }),
+  P(LEGS_TOE_IN, { hips: [0, 0.65, 0], spine: [-0.05, 0.9, 0.05], neck: [0, -0.7, 0], shoulderR: [-1.5, 1.2, -0.5], elbowR: [-0.35, 0, 0], shoulderL: [-1.4, -0.3, 0.4], elbowL: [-0.9, 0, 0] }),
+  P(LEGS_BOW, { hips: [0, -0.5, 0], spine: [0, -0.85, 0], neck: [0, 0.65, 0], shoulderR: [-1.5, -0.7, -0.2], elbowR: [-0.1, 0, 0], shoulderL: [-0.5, 0, 1.0], elbowL: [-0.4, 0, 0] }),
+  P(LEGS_BOW, { hips: [0, -0.6, 0], spine: [0, -1.0, 0], shoulderR: [-1.45, -1.0, -0.1], elbowR: [-0.25, 0, 0], shoulderL: [-0.5, 0, 1.1], elbowL: [-0.4, 0, 0] }),
+  { legs: true, carry: 0.3 });
+// Windmill: both arms wheel in a big vertical circle and the rear one drops
+// through the target as the body turns a half step.
+const A_WINDMILL = T(P(GUARD, LEGS_BACK),
+  P(LEGS_CAT, ARMS_OVERHEAD, { spine: [-0.2, 0.55, 0.15], neck: [0.1, -0.4, 0], shoulderR: [-3.0, 0.5, -0.6], shoulderL: [-0.4, 0, 0.9] }),
+  P(LEGS_FRONT, { spine: [0.35, -0.55, -0.05], neck: [-0.2, 0.4, 0], shoulderR: [-1.2, -0.25, -0.15], elbowR: [-0.05, 0, 0], shoulderL: [-2.6, 0, 0.6], elbowL: [-0.3, 0, 0] }),
+  P(LEGS_FRONT, { spine: [0.4, -0.6, 0], shoulderR: [-0.85, -0.35, -0.15], elbowR: [-0.15, 0, 0], shoulderL: [-2.8, 0, 0.5], elbowL: [-0.3, 0, 0] }),
+  { legs: true, carry: 0.28 });
+
+/**
+ * A full five-press string: right hand, the element's front kick, left hand
+ * (the rear form mirrored), the element's spinning technique off the left,
+ * then the finisher. Mirrors comboize in data/elements.ts press for press.
+ */
+type Kicks = [MoveTrack, MoveTrack, MoveTrack];
+const FIRE_KICKS: Kicks = [F_SPRING_KICK, F_WHIRL_HEEL, F_FLYING];
+const WATER_KICKS: Kicks = [W_CRESCENT, W_LOW_SWEEP, W_TIDAL_PUSH];
+const EARTH_KICKS: Kicks = [E_STAMP_KICK, E_BACKFIST, E_SPLITTER];
+const AIR_KICKS: Kicks = [A_HOOK_KICK, A_TORNADO, A_SCISSOR];
+const string5 = (lead: MoveTrack, rear: MoveTrack, [kick, spin, finisher]: Kicks): MoveTrack[] => [
+  { ...lead, side: 'fixed' }, { ...kick, side: 'fixed' }, { ...mirrorTrack(rear), side: 'fixed' },
+  { ...mirrorTrack(spin), side: 'fixed' }, { ...finisher, side: 'fixed' },
+];
+
+/* ================================================================== */
 /* The table: every ability id → its track (or one track per chain step). */
 /* ================================================================== */
 
@@ -433,6 +909,52 @@ export const MOVE_ANIM: Record<string, MoveTrack | MoveTrack[]> = {
 
 function P2(base: MoveTrack, o: Partial<MoveTrack>): MoveTrack { return { ...base, ...o }; }
 
+/* Basic attacks and setups: the bespoke forms above replace the shared ones. */
+Object.assign(MOVE_ANIM, {
+  // Fire: left click strings.
+  fire_bolt: string5(F_REVERSE, F_CHOP, FIRE_KICKS),
+  fire_lance: string5(F_SPEAR, F_RISING_SPEAR, FIRE_KICKS),
+  hook_flare: string5(F_SWING, F_UPPERCUT, FIRE_KICKS),
+  ember_spray: string5(F_FLICK_FAN, F_TWIN_SPARK, FIRE_KICKS),
+  stone_fist: string5(E_DRILL, E_BRIDGE, EARTH_KICKS),
+  pebble_spray: string5(E_SCOOP, E_SIDE_FLING, EARTH_KICKS),
+  cyclone_sweep: string5(A_CIRCLE_PALM, A_WINDMILL, AIR_KICKS),
+  // Fire: right click.
+  cinder_fall: F_SUN_LOB,
+  comet_kick: F_COMET,
+  flame_jet: F_DRAGON_MOUTH,
+  lava_mortar: F_VOLCANO,
+  searing_brand: F_BRAND,
+  // Water.
+  tide_bolt: string5(PUSH_PULL, W_WARD_OFF, WATER_KICKS),
+  water_whip: string5(W_LASH, W_SWEEP_LASH, WATER_KICKS),
+  ice_needles: string5(W_SCATTER, W_NEEDLE, WATER_KICKS),
+  eel_shot: string5(W_SNAKE, W_COIL_UP, WATER_KICKS),
+  ice_shard: W_DRAW_FLING,
+  hail_burst: W_SNOW_FLOWER,
+  riptide: W_UNDERCURRENT,
+  puddle_bomb: W_BUCKET,
+  frost_line: W_FROST_LINE,
+  // Earth.
+  stone_disc: string5(HORSE_PUNCH, E_TIGER, EARTH_KICKS),
+  rock_throw: string5(E_STAMP_LAUNCH, E_HURL, EARTH_KICKS),
+  skipping_stones: string5(E_SKIM, E_HAMMER, EARTH_KICKS),
+  disc_barrage: E_TWIN_FISTS,
+  earth_wall: E_RAISE,
+  boulder_bowl: E_ROLL_PUSH,
+  catapult: E_HEAVE,
+  stone_shackle: E_SHACKLE,
+  // Air.
+  air_blast: string5(PALM_SWEEP, A_THREAD, AIR_KICKS),
+  wind_darts: string5(A_SWORD, A_SPIN_DART, AIR_KICKS),
+  hook_gust: string5(A_CRESCENT_PALM, A_RISING_PALM, AIR_KICKS),
+  tempest: A_STORM,
+  air_shield: A_WHEEL,
+  twin_gust: A_TWIN,
+  dust_devil: A_CYCLONE,
+  sky_hook: A_SKY_HOOK,
+});
+
 /* ================================================================== */
 /* THE FIVE-HIT COMBO (every primary).                                  */
 /* ================================================================== */
@@ -490,7 +1012,8 @@ for (const element of PLAYABLE_ELEMENTS) for (const def of getKit(element).optio
   if ((def.chain?.length ?? 0) !== 5) continue;
   const key = def.id === 'updraft' && def.kind === 'projectile' ? 'updraft#projectile' : def.id;
   const entry = MOVE_ANIM[key];
-  if (!entry) continue;
+  // Strings authored press for press above are already complete.
+  if (!entry || (Array.isArray(entry) && entry.length === 5)) continue;
   const lead = Array.isArray(entry) ? entry[0] : entry;
   const rear = Array.isArray(entry) ? entry[1] ?? entry[0] : entry;
   MOVE_ANIM[key] = comboTracks(element, lead, rear);

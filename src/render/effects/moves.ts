@@ -1,3 +1,5 @@
+import { fireTrail } from './fire';
+import { boulder } from './substances';
 /**
  * BESPOKE MOVE EFFECTS — the anime pass.
  *
@@ -110,7 +112,23 @@ const iceShatter = (ctx: EffectContext, x: number, y: number, z: number, scale: 
 
 const rockBurst = (ctx: EffectContext, x: number, y: number, z: number, scale: number, crack = true): void => {
   const ps = ctx.particles;
-  celHit(ps, x, y, z, scale, 'earth');
+  const floor = ground(ctx,x,z);
+  for(let i=0;i<scaled(3);i++){
+    const part=boulder(rand(0.10,0.19)*scale);
+    part.position.set(x,y,z);
+    const angle=rand(0,TAU), speed=rand(1.5,4)*scale;
+    let vy=rand(2,4);
+    ctx.push(part,0.66,(obj,dt,k)=>{
+      vy-=17*dt;
+      if(obj.position.y>floor+0.05 || vy>0){
+        obj.position.x+=Math.cos(angle)*speed*dt;
+        obj.position.z+=Math.sin(angle)*speed*dt;
+        obj.position.y=Math.max(floor+0.05,obj.position.y+vy*dt);
+        obj.rotation.x+=dt*9;
+      }
+      if(k>0.7) obj.scale.multiplyScalar(Math.exp(-12*dt));
+    });
+  }
   debris(ps, x, y, z, Math.round(8 + scale * 6), 4 + scale * 2, 0x7a5a3a, { size: 0.1 + scale * 0.04 });
   const g = ground(ctx, x, z);
   celPuffs(ps, x, Math.max(g + 0.15, y - 0.4), z, Math.round(4 + scale * 3), 0.3 * scale, 0xcbb592, { size: 0.7 * scale, speed: 1.6 * scale, life: 0.9 });
@@ -152,14 +170,17 @@ const blazeDash: AbilityEffects = {
     const ps = ctx.particles;
     const back = forward(a.yaw).multiplyScalar(-1);
     flames(ps, a.x, a.y + 0.5, a.z, 14, 0.25, { dir: back, speed: 5, spread: 0.4, rise: 1, size: 0.7, life: 0.35 });
-    speedBurst(ps, a.x, a.y + 0.9, a.z, 8, 14, FIRE.core, { dir: back, spread: 0.35, life: 0.16 });
+    sparks(ps,a.x,a.y+0.19,a.z,8,5,0.4,FIRE.spark,{dir:back,spread:0.3});
     decal(ctx, 'scorch', a.x, a.z, 0.9);
   },
   dash: (ctx, d) => {
     const ps = ctx.particles;
     const back = forward(d.yaw).multiplyScalar(-1);
-    // Jet thrust from the heels, a flame skirt and burned footprints.
-    flames(ps, d.x, d.y + 0.25, d.z, Math.max(1, Math.round(d.dt * 90)), 0.18, { dir: back, speed: 4, spread: 0.45, rise: 0.8, size: 0.55, life: 0.3 });
+    for (const side of [-1,1]) {
+      const x=d.x+back.x*0.36+back.z*side*0.19, z=d.z+back.z*0.36-back.x*side*0.19;
+      fireTrail(ctx,x,d.y+0.22,z,-back.x,-back.z,0.24,d.dt);
+      flames(ps,x,d.y+0.22,z,d.dt*100,0.06,{dir:back,speed:7,spread:0.17,rise:0.35,size:0.50,life:0.38});
+    }
     if (Math.random() < d.dt * 50) sparks(ps, d.x, d.y + 0.4, d.z, 2, 4, 0.5, FIRE.spark, { dir: back, spread: 0.6 });
     if (Math.random() < d.dt * 14) decal(ctx, 'scorch', d.x, d.z, 0.55, { y: d.ground + 0.035, life: 1.6 });
   },
@@ -382,7 +403,7 @@ const groundKick = (ctx: EffectContext, a: Anchor, power: number): void => {
 
 const rockThrow: AbilityEffects = {
   release: (ctx, a) => groundKick(ctx, a, 0.7),
-  end: (ctx, x, y, z) => rockBurst(ctx, x, y, z, 1),
+  shatter: (ctx, e) => rockBurst(ctx, e.pos.x, e.height, e.pos.z, Math.min(1.5,e.radius/2)),
 };
 
 const catapult: AbilityEffects = {

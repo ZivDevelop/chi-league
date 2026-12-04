@@ -8,7 +8,7 @@ export function flowingAttack(ctx: EffectContext, e: SimEvent): void {
   if (e.type !== 'arc' && e.type !== 'vortex' && e.type !== 'aoe' && e.type !== 'beam') return;
   // Air draws itself from particles (streaks, dust, tornado) in ./air: a glowing
   // ribbon over it is exactly what made wind look like a coloured light.
-  if (e.element === 'air') return;
+  if (e.element !== 'fire') return;
   const p = paletteOf(e.element);
   const directed = e.type === 'arc' || e.type === 'beam';
   const origin = directed ? e.from : e.pos;
@@ -28,9 +28,7 @@ export function flowingAttack(ctx: EffectContext, e: SimEvent): void {
       indices.push(n, n + 1, n + 2, n + 1, n + 3, n + 2);
     }
     geo.setIndex(indices);
-    const material = e.element === 'earth'
-      ? new THREE.MeshBasicMaterial({ color: p.mid, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide })
-      : fire(j === 0 ? p.core : p.mid, j === 0 ? 0.5 : 0.25);
+    const material = fire(j === 0 ? p.core : p.mid, j === 0 ? 0.5 : 0.25);
     const mesh = new THREE.Mesh(geo, material);
     mesh.frustumCulled = false;
     group.add(mesh); ribbons.push(mesh);
@@ -58,7 +56,7 @@ export function flowingAttack(ctx: EffectContext, e: SimEvent): void {
           x = Math.cos(a) * r; z = Math.sin(a) * r;
           y = e.type === 'vortex' ? u * 3.5 + Math.sin(a) * 0.18 : Math.sin(u * 12 + j - k * 10) * 0.18 + 0.3;
         }
-        const width = Math.sin(Math.PI * u) * (e.element === 'water' ? 0.32 : 0.17) * (1 - k * 0.65);
+        const width = Math.sin(Math.PI * u) * 0.17 * (1 - k * 0.65);
         pos.setXYZ(i * 2, x, y - width, z);
         pos.setXYZ(i * 2 + 1, x, y + width, z);
       }

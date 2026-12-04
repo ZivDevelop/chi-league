@@ -43,6 +43,9 @@ export const relationVars = (mode = teamHighlight(true)): string => {
   return `--rel-self:${css(p.self)};--rel-ally:${css(p.ally)};--rel-enemy:${css(p.enemy)}`;
 };
 
+/** Whether fighters get a coloured outline as well as the foot ring. */
+const BODY_RIM = false;
+
 /** Rim width. Skinned bodies push in bind-space metres; the procedural rig's parts in their own units. */
 const SKINNED_RIM = 0.026;
 const RIGID_RIM = 0.03;
@@ -79,9 +82,9 @@ export class TeamAura {
   private scanIn = 0;
 
   constructor(group: THREE.Group, private readonly body: THREE.Object3D) {
-    this.ringMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false });
-    this.discMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.2, depthWrite: false, toneMapped: false });
-    const ringGeo = new THREE.RingGeometry(0.5, 0.6, 48);
+    this.ringMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.7, depthWrite: false, toneMapped: false });
+    this.discMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.06, depthWrite: false, toneMapped: false });
+    const ringGeo = new THREE.RingGeometry(0.52, 0.58, 48);
     ringGeo.rotateX(-Math.PI / 2);
     const discGeo = new THREE.CircleGeometry(0.5, 48);
     discGeo.rotateX(-Math.PI / 2);
@@ -112,6 +115,10 @@ export class TeamAura {
   update(y: number): void {
     if (!this.ring.visible) return;
     this.ring.position.y = y + 0.025;
+    // The body outline is off: an inverted hull on every part (hair, sashes,
+    // inner layers) poked through the clothes as odd coloured patches and
+    // swamped the art. The foot ring and the name plates carry the read.
+    if (!BODY_RIM) return;
     if (--this.scanIn > 0) return;
     this.scanIn = 30;
     this.scan();

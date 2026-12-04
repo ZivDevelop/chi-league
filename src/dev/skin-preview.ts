@@ -31,13 +31,23 @@ const ROSTER: { element: ElementId; color: number; skin: number; hair: number; s
   { element: 'air', color: 0xffc35a, skin: 0xe0ac69, hair: 0x3b2618, style: 5, female: true, shirt: 0xd98c1f, trim: 0xf4e3c1 },
 ];
 
+// ?hair: every hair style (0-5) on both bodies, men in front, women behind.
+if (new URLSearchParams(location.search).has('hair')) {
+  ROSTER.length = 0;
+  for (const female of [false, true]) for (let style = 0; style < 6; style++)
+    ROSTER.push({ element: 'fire', color: 0xff6a3d, skin: 0xe0ac69, hair: 0x3b2618, style, female, beard: style === 3, shirt: 0x8a8a8a, trim: 0xdddddd });
+}
+const pick = new URLSearchParams(location.search).get('pick');
+if (pick !== null) ROSTER.splice(0, ROSTER.length, ROSTER[Number(pick)]);
+const perRow = ROSTER.length > 4 ? 6 : ROSTER.length;
+
 const bodies: SkinnedBody[] = [];
 requestSkinnedAssets();
 const build = () => {
   ROSTER.forEach((r, i) => {
     const rig = buildRig(r.shirt, 0x555555, r.color);
     rig.root.traverse((o) => { if (o instanceof THREE.Mesh) o.visible = false; });
-    rig.root.position.set((i - 1.5) * 0.85, 0, 0);
+    rig.root.position.set((i % perRow - (perRow - 1) / 2) * 0.85, 0, Math.floor(i / perRow) * 1.2);
     rig.root.rotation.y = Math.PI;
     scene.add(rig.root);
     bodies.push(new SkinnedBody(rig, {

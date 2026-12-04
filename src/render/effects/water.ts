@@ -1,3 +1,4 @@
+import { liquid } from './substances';
 /**
  * TIDE'S EFFECTS.
  *
@@ -51,29 +52,31 @@ const waterWhip = (
     indices.push(a,c,b,b,c,d);
   }
   geo.setIndex(indices);
-  const material=fire(WATER.mid,0.5);
+  const material=liquid();
   const stream=new THREE.Mesh(geo,material);stream.frustumCulled=false;group.add(stream);
   const animate=(_object:THREE.Object3D,_dt:number,k:number) => {
     // The cast has already cracked the whip at k=0; follow-through curls and recoils from there.
     const reach=1-Math.pow(k,1.5)*0.8;
     for(let i=0;i<=segments;i++) {
       const u=i/segments;
-      const angle=(u-0.5)*e.halfAngle*1.5+k*0.65;
+      const angle=(u-0.5)*e.halfAngle*1.55 + Math.sin(k*Math.PI*1.5-u*2.2)*0.62;
       const r=e.range*u*reach;
       const x=Math.sin(angle)*r, z=-Math.cos(angle)*r;
-      const y=Math.sin(u*Math.PI)*0.3+Math.sin(u*12-k*10)*u*0.08;
-      const width=(0.115*(1-u)+0.012)*(1-k*0.5);
+      const y=Math.sin(u*Math.PI)*0.92+Math.sin(u*9-k*12)*u*0.34;
+      const swell=0.16*Math.exp(-Math.pow((u-k*1.4)/0.2,2));
+      const width=(0.095+0.30*Math.sin(Math.PI*u)+swell)*(1-k*0.42);
       for(let j=0;j<sides;j++) {
         const a=j/sides*Math.PI*2, n=(i*sides+j)*3;
         positions[n]=x+Math.cos(angle)*Math.cos(a)*width;
-        positions[n+1]=y+Math.sin(a)*width;
+        positions[n+1]=y+Math.sin(a)*width*0.76;
         positions[n+2]=z+Math.sin(angle)*Math.cos(a)*width;
       }
     }
     geo.getAttribute('position').needsUpdate=true;
-    material.opacity=0.55*(1-k);
+    geo.computeVertexNormals();
+    material.opacity=0.88*(1-k*k);
   };
-  animate(group,0,0);ctx.push(group,0.36,animate);
+  animate(group,0,0);ctx.push(group,0.48,animate);
   // Water flung off the length of the arm as it cracks: droplets thrown along
   // the swing, heaviest at the tip, with a little mist hanging behind.
   for (let i = 1; i <= 6; i++) {
@@ -82,7 +85,7 @@ const waterWhip = (
     const r = e.range * u;
     const px = e.from.x + Math.sin(a) * r, pz = e.from.z - Math.cos(a) * r;
     tmp.set(Math.cos(a), 0.35, Math.sin(a)).normalize();
-    spray(ctx.particles, px, e.height + 1.2, pz, Math.round(3 + u * 6), 3 + u * 4, WATER.spark, { dir: tmp, spread: 0.6, size: 0.07, mist: i % 2 });
+    spray(ctx.particles, px, e.height + 1.2, pz, Math.round(3 + u * 6), 3 + u * 4, WATER.spark, { dir: tmp, spread: 0.65, size: 0.14, mist: i % 2 });
   }
 };
 
@@ -102,7 +105,7 @@ const riptide = (ctx: EffectContext, e: { pos: { x: number; z: number }; radius:
     const a = (i / 7) * Math.PI * 2;
     const surge = new THREE.Mesh(
       new THREE.CylinderGeometry(e.radius * 0.42, e.radius * 0.42, 1.0, 10, 1, true, Math.PI - 0.55, 1.1),
-      fire(i % 2 ? WATER.mid : WATER.glow, 0.22),
+      liquid(0.62),
     );
     surge.rotation.y = a;
     surge.position.y = 0.5;
@@ -220,7 +223,7 @@ const tidalCoil = (ctx: EffectContext, e: { pos: { x: number; z: number }; radiu
   for (let i = 0; i < 6; i++) {
     const band = new THREE.Mesh(
       new THREE.TorusGeometry(e.radius * 0.55, 0.16, 10, 64),
-      fire(i % 2 ? WATER.mid : WATER.glow, 0.32),
+      liquid(0.78),
     );
     band.rotation.set((i / 6) * Math.PI, (i / 6) * Math.PI * 1.7, 0);
     band.userData.spin = (i % 2 ? 1 : -1) * (2.2 + i * 0.5);

@@ -10,7 +10,8 @@
  * something being TORN OUT OF THE DECK. Stone never conjures; it takes.
  */
 import * as THREE from 'three';
-import { matter, paletteOf } from '../materials';
+import { sandstone as matter } from './substances';
+import { paletteOf } from '../materials';
 import { debris, dust, flashLight, floorKick, shockRing } from './emitters';
 import { setOpacity, type AbilityEffects, type EffectContext } from './types';
 

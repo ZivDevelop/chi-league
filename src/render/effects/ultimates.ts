@@ -1,3 +1,5 @@
+import { liquid, sandstone } from './substances';
+import { spray } from './emitters';
 /**
  * THE LEAGUE ULTIMATES' EFFECTS.
  *
@@ -12,7 +14,7 @@
 import * as THREE from 'three';
 import type { Projectile } from '@/sim/types';
 import { yawToDir } from '@/sim/vec';
-import { fire, matter, paletteOf } from '../materials';
+import { fire, paletteOf } from '../materials';
 import { setOpacity, type AbilityEffects, type Anchor, type EffectContext } from './types';
 
 const FIRE = paletteOf('fire');
@@ -276,7 +278,7 @@ const tideCast = (ctx: EffectContext, a: Anchor & { seconds: number }): void => 
   for (let i = 0; i < 3; i++) {
     const geo = new THREE.CylinderGeometry(1.1 - i * 0.25, 1.4 - i * 0.25, 3.2, 24, 1, true);
     geo.translate(0, 1.6, 0);
-    const layer = new THREE.Mesh(geo, fire([WATER.glow, WATER.mid, WATER.core][i], 0.28));
+    const layer = new THREE.Mesh(geo, liquid(0.34 + i * 0.1));
     column.add(layer);
   }
   ctx.push(column, a.seconds + 0.25, (obj, _dt, k) => {
@@ -287,12 +289,12 @@ const tideCast = (ctx: EffectContext, a: Anchor & { seconds: number }): void => 
   const pool = flatRing(0, 2.6, WATER.glow, 0.35, 40);
   pool.position.set(a.x, 0.04, a.z);
   ctx.push(pool, a.seconds + 0.6, (obj, _dt, k) => { obj.scale.setScalar(Math.min(1, k * 3)); setOpacity(obj, (1 - k) * 0.4); });
-  ctx.embers(a.x, 2.4, a.z, 30, 3.5, a.seconds, WATER.spark);
+  spray(ctx.particles,a.x,a.y+2.4,a.z,25,3.5,WATER.spark,{size:0.1});
 };
 
 const tideRelease = (ctx: EffectContext, a: Anchor): void => {
   groundWave(ctx, a.x, a.z, 6, WATER.mid, 0.7);
-  ctx.embers(a.x, 1.5, a.z, 60, 9, 1.1, WATER.spark);
+  spray(ctx.particles,a.x,a.y+1.5,a.z,36,7,WATER.spark,{size:0.12});
   flash(ctx, a.x, a.y + 1.2, a.z, WATER.mid, 80, 1.1);
 };
 
@@ -315,7 +317,7 @@ const tideTrail = (ctx: EffectContext, p: Projectile, dt: number): void => {
 };
 
 const waterEnd = (ctx: EffectContext, x: number, y: number, z: number, big: boolean): void => {
-  ctx.embers(x, y, z, big ? 60 : 24, big ? 10 : 7, 1, WATER.spark);
+  spray(ctx.particles,x,y,z,big ? 36 : 18,big ? 7 : 4,WATER.spark,{size:0.11});
   groundWave(ctx, x, z, big ? 4.5 : 2.6, WATER.core);
   flash(ctx, x, y, z, WATER.mid, big ? 90 : 40, big ? 1.2 : 0.7, 0.35);
 };
@@ -325,7 +327,7 @@ const waterEnd = (ctx: EffectContext, x: number, y: number, z: number, big: bool
 /* ------------------------------------------------------------------ */
 
 const rock = (size: number): THREE.Mesh => {
-  const m = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 0), matter(Math.random() < 0.5 ? 0x8a6a44 : 0x6e5434));
+  const m = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 0), sandstone(Math.random() < 0.5 ? 0x8a6a44 : 0x6e5434));
   m.castShadow = true;
   return m;
 };
@@ -368,7 +370,7 @@ const earthRelease = (ctx: EffectContext, a: Anchor, size: number): void => {
 const ramCast = (ctx: EffectContext, a: Anchor & { seconds: number }): void => {
   for (let i = 0; i < 10; i++) {
     const ang = (i / 10) * Math.PI * 2;
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.25), matter(0x7a5c3a));
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.25), sandstone(0x7a5c3a));
     slab.position.set(a.x + Math.cos(ang) * 2, -0.7, a.z + Math.sin(ang) * 2);
     slab.rotation.set(0.3 * Math.cos(ang), -ang + Math.PI / 2, 0.3 * Math.sin(ang));
     ctx.push(slab, a.seconds + 0.3, (obj, _dt, k) => {
@@ -408,7 +410,7 @@ const earthTrail = (ctx: EffectContext, p: Projectile, dt: number): void => {
   if (Math.random() < dt * (p.radius > 1 ? 26 : 10)) smoke(ctx, p.pos.x, 0.4, p.pos.z, p.radius * 0.6, 1.2, 0x7a6448);
   if (p.radius > 1 && Math.random() < dt * 20) {
     // The furrow it ploughs down the lane.
-    const groove = new THREE.Mesh(new THREE.BoxGeometry(p.radius * 1.4, 0.04, 0.5), matter(0x2f2114));
+    const groove = new THREE.Mesh(new THREE.BoxGeometry(p.radius * 1.4, 0.04, 0.5), sandstone(0x2f2114));
     groove.position.set(p.pos.x, 0.03, p.pos.z);
     groove.rotation.y = Math.atan2(p.vel.x, p.vel.z);
     ctx.push(groove, 2, (obj, _dt, k) => setOpacity(obj, 1 - k * k));

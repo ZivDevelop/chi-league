@@ -1,3 +1,4 @@
+import { sandstone, assemble, boulder, isIce, liquid, waterImpact } from './effects/substances';
 import { ARENA, DUEL_RING } from '@/data/arena';
 import * as THREE from 'three';
 import { flowingAttack } from './effects/flow';
@@ -136,7 +137,7 @@ export class Vfx implements EffectContext {
           // Every non-ultimate gets a windup telegraph scaled by its cast time:
           // the element gathering at the hand that will release it. Ultimates
           // have their own charge-up (syncCharges).
-          if (f && !effectsFor(e.ability)?.ownWindup && abilityOf(f, 'ultimate').id !== e.ability) {
+          if (f && e.ability !== 'blaze_dash' && !effectsFor(e.ability)?.ownWindup && abilityOf(f, 'ultimate').id !== e.ability) {
             const seconds = activeAbilityOf(f, e.ability)?.castTime ?? 0;
             // With a posed body to ride, the element is carried on the casting limb instead.
             if (seconds > 0.02 && this.held.canHold(f.id)) this.held.cast(world, f, e.ability, seconds);
@@ -162,7 +163,7 @@ export class Vfx implements EffectContext {
           if (f) {
             const dir = yawToDir(f.yaw);
             const hand = emissionPoint?.(f.id);
-            this.muzzleFlash(
+            if (f.element === 'fire' && e.ability !== 'blaze_dash') this.muzzleFlash(
               hand?.x ?? f.pos.x + dir.x * 0.62,
               hand?.y ?? f.y + 1.32,
               hand?.z ?? f.pos.z + dir.z * 0.62,
@@ -191,12 +192,31 @@ export class Vfx implements EffectContext {
           break;
 
         case 'hit':
-          this.impact(e.pos.x, 1.15, e.pos.z, getKit(e.element).color, e.damage, e.element);
+        case 'block': {
+          const target = world.fighters[e.target];
+          const y = e.height ?? (target?.y ?? 0) + 1.15;
+          const direction = new THREE.Vector3(e.dirX ?? 0, 0, e.dirZ ?? 0);
+          if (direction.lengthSq() < 0.001 && target) direction.set(-Math.sin(target.yaw), 0, Math.cos(target.yaw));
+          direction.normalize();
+          const x = (target?.pos.x ?? e.pos.x) - direction.x * 0.32;
+          const z = (target?.pos.z ?? e.pos.z) - direction.z * 0.32;
+          if (e.element === 'water' && !isIce(e.ability)) {
+            waterImpact(this,x,y,z,direction.x,direction.z,e.type === 'block' ? 0.7 : 1);
+          } else if (e.element === 'water') {
+            emit.debris(this.particles,x,y,z,9,4,0xb7e3eb,{size:0.085, life:0.48});
+          } else if (e.element === 'earth') {
+            emit.debris(this.particles,x,y,z,6,3,0x88705b,{size:0.08});
+            emit.dust(this.particles,x,y,z,3,0.18,{size:0.32,speed:0.7,life:0.5});
+          } else if (e.element === 'air') {
+            emit.windStreaks(this.particles,x,y,z,direction,12,9,0.45,0.75,0.42,0.25);
+          } else if (e.ability === 'blaze_dash') {
+            emit.flames(this.particles,x,y,z,12,0.16,{dir:direction,speed:3,size:0.45,life:0.22});
+          } else if (e.type === 'hit') {
+            this.impact(x,y,z,getKit(e.element).color,e.damage,e.element);
+          }
+          if(e.type === 'block') this.blockSpark(x,y,z);
           break;
-
-        case 'block':
-          this.blockSpark(e.pos.x, 1.15, e.pos.z);
-          break;
+        }
 
         case 'deflect':
           this.parryFlash(e.pos.x, e.height, e.pos.z, world.fighters[e.fighter].yaw);
@@ -377,7 +397,9 @@ export class Vfx implements EffectContext {
   private addProjectile(projectile: Projectile): void {
     const { id, element, radius, body } = projectile;
     const p = paletteOf(element);
-    const model = PROJECTILE_MODELS[projectile.ability];
+    const model = PROJECTILE_MODELS[projectile.ability] ??
+      (element === 'air' ? windBody : element === 'water' && !isIce(projectile.ability)
+        ? PROJECTILE_MODELS.tide_bolt : undefined);
     const holder = model
       ? model(radius, p, projectile)
       : body === 'boulder'
@@ -450,11 +472,11 @@ export class Vfx implements EffectContext {
       const fx = effectsFor(p.ability);
       if (fx?.trail) fx.trail(this, p, dt);
       // A painted smear behind every shot except a tumbling rock.
-      if (p.body !== 'boulder') {
+      if (p.element === 'fire' && p.body !== 'boulder') {
         this.ribbons.follow(`p${p.id}`, p.pos.x, p.height, p.pos.z, {
           element: p.element,
           width: THREE.MathUtils.clamp(p.radius * 0.55, 0.05, 0.45),
-          life: p.element === 'air' ? 0.12 : 0.16,
+          life: 0.16,
         });
       }
       for (const name of (obj.userData.spin as string[] | undefined) ?? []) {
@@ -465,7 +487,7 @@ export class Vfx implements EffectContext {
       // Fire bodies burn as they fly: flame licks and smoke shed behind them.
       if (p.element === 'fire' && p.body !== 'boulder') {
         fireTrail(this, p.pos.x, p.height, p.pos.z, p.vel.x, p.vel.z, p.radius, dt);
-      } else if (p.element === 'water' && Math.random() < dt * 30) {
+      } else if (p.element === 'water' && isIce(p.ability) && Math.random() < dt * 30) {
         emit.mist(this.particles, p.pos.x, p.height, p.pos.z, 1, p.radius * 0.5, paletteOf(p.element).spark, 0.3, p.radius * 2.2, 0.5);
       } else if (p.element === 'earth' && Math.random() < dt * 12) {
         emit.dust(this.particles, p.pos.x, p.height - p.radius * 0.5, p.pos.z, 1, p.radius * 0.5, { size: p.radius * 1.4, speed: 0.2, rise: 0.1, life: 0.9, alpha: 0.4 });
@@ -474,7 +496,7 @@ export class Vfx implements EffectContext {
         emit.windStreaks(this.particles, p.pos.x, p.height, p.pos.z, this.windTmp, 1, 3, p.radius, p.radius, 0.35, 0.3);
       }
       // Shed sparks along the flight path, in the element's own colour.
-      if (p.element !== 'air' && Math.random() < dt * 34) {
+      if (p.element === 'fire' && Math.random() < dt * 34) {
         this.embers(p.pos.x, p.height, p.pos.z, 1, 1.4, 0.5, paletteOf(p.element).spark);
       }
     }
@@ -649,7 +671,7 @@ export class Vfx implements EffectContext {
       const id = f.id;
       if (def && (def.kind === 'dash' || def.surf)) {
         effectsFor(def.id)?.dash?.(this, {
-          x: f.pos.x, y: f.y, z: f.pos.z, yaw: f.yaw, element: f.element, fighter: id, dt,
+          x: f.pos.x, y: f.y, z: f.pos.z, yaw: def.id === 'blaze_dash' && Math.hypot(f.vel.x,f.vel.z)>0.1 ? Math.atan2(f.vel.x,-f.vel.z) : f.yaw, element: f.element, fighter: id, dt,
           t: elapsed - (this.dashStart.get(id) ?? elapsed), first, ground,
           track: () => {
             const g = this.world?.fighters.find((q) => q.id === id);
@@ -657,7 +679,7 @@ export class Vfx implements EffectContext {
           },
         });
       }
-      if (def?.surf) continue;
+      if (def?.surf || def?.id === 'blaze_dash') continue;
       const d = yawToDir(f.yaw);
       for (const side of [-1, 1]) {
         this.ribbons.follow(`d${id}${side}`, f.pos.x - d.z * side * 0.32, f.y + 1.0, f.pos.z + d.x * side * 0.32,
@@ -910,7 +932,20 @@ export class Vfx implements EffectContext {
         const color = p.glow;
 
         // Air has no glowing core: its charge is wind being drawn in (below).
-        if (f.element !== 'air') {
+        if (f.element === 'earth') {
+          const stone=boulder(0.4);
+          stone.name='earth-charge';
+          charge.add(stone);
+        } else if (f.element === 'water') {
+          const blob=new THREE.Mesh(sharedGeo('wet-charge',()=>new THREE.SphereGeometry(0.38,18,12)),liquid());
+          blob.name='wet-charge';
+          charge.add(blob);
+          if(isIce(ultDef.id)){
+            const ice=new THREE.Mesh(sharedGeo('ice-charge',()=>new THREE.OctahedronGeometry(0.38)),new THREE.MeshStandardMaterial({color:0xbcdfed,roughness:0.14}));
+            ice.name='ice-charge';
+            charge.add(ice);
+          }
+        } else if (f.element === 'fire') {
           const orb = new THREE.Mesh(sharedGeo('vfx-Icosahedron-0.26,2', () => new THREE.IcosahedronGeometry(0.26, 2)), fire(p.core, 1));
           orb.name = 'orb';
           charge.add(orb);
@@ -959,6 +994,12 @@ export class Vfx implements EffectContext {
         if (Math.random() < dt * 6) emit.haze(this.particles, c.x, c.y - 0.4, c.z, 1, 0.3, 1.2 + progress, 0.5, 0.2);
       }
 
+      const stone = charge.getObjectByName('earth-charge');
+      if(stone) assemble(stone, THREE.MathUtils.smoothstep(progress,0,0.9));
+      const water = charge.getObjectByName('wet-charge');
+      const ice = charge.getObjectByName('ice-charge');
+      if(water) water.scale.setScalar((0.5+progress)*(ice ? 1-progress : 1));
+      if(ice) ice.scale.set(progress,progress,progress*2);
       const orb = charge.getObjectByName('orb');
       if (orb) orb.scale.setScalar(0.5 + progress * 1.9 + Math.sin(elapsed * 55) * 0.12);
 
@@ -1518,8 +1559,6 @@ export class Vfx implements EffectContext {
 
       if (!obj) {
         obj = new THREE.Group();
-        const p = paletteOf('earth');
-
         // Three uneven slabs rather than one box: it should look torn out of
         // the ground, not placed there.
         for (let i = 0; i < 3; i++) {
@@ -1535,7 +1574,7 @@ export class Vfx implements EffectContext {
               ],
               5,
             ),
-            matter(i === 1 ? p.mid : p.glow),
+            sandstone(i === 1 ? 0x86735c : 0x6f6051),
           );
           slab.position.x = t * o.halfWidth * 0.62;
           slab.rotation.y = (i - 1) * 0.12;
@@ -2000,6 +2039,28 @@ const plasmaBody = (radius: number, p: ElementPalette): THREE.Group => {
  * Fire's jab: a needle of flame, not a ball. Long, thin and travelling fast, so
  * the two cheap chain steps look like jabs even before you count them.
  */
+const windBody = (radius: number, _palette: ElementPalette, p: Projectile) => {
+  const holder = new THREE.Group();
+  const wide = p.body === 'crescent';
+  for (let i=0;i<3;i++) {
+    const points: THREE.Vector3[]=[];
+    for(let j=0;j<9;j++){
+      const t=j/8;
+      points.push(new THREE.Vector3(wide ? (t-0.5)*2 : Math.sin(t*3+i)*0.16,
+        0.09*Math.sin(t*5+i)+i*0.1,wide ? (t-0.5)**2*1.8+i*0.11 : t*2.5));
+    }
+    const line=fxPool.mesh('wind-'+p.body+'-'+i,
+      ()=>new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),12,0.023,4,false),
+      'wind-filament',()=>glow(0xd9ebec,0.50));
+    holder.add(line);
+  }
+  holder.scale.setScalar(radius);
+  // Growth is applied by syncProjectiles to the parent.
+  const root=new THREE.Group();
+  root.add(holder);
+  return root;
+};
+
 const dartBody = (radius: number, p: ElementPalette): THREE.Group => {
   const holder = new THREE.Group();
 
@@ -2052,7 +2113,7 @@ const crescentBody = (radius: number, p: ElementPalette): THREE.Group => {
 const shardBody = (radius: number, p: ElementPalette): THREE.Group => {
   const holder = new THREE.Group();
 
-  const spike = new THREE.Mesh(new THREE.OctahedronGeometry(radius, 0), fire(p.core, 0.95));
+  const spike = new THREE.Mesh(new THREE.OctahedronGeometry(radius, 0), new THREE.MeshPhysicalMaterial({color:0xaddef0,roughness:0.14,clearcoat:1,flatShading:true}));
   spike.name = 'core';
   spike.scale.set(0.62, 0.62, 2.3);
   holder.add(spike);
@@ -2100,7 +2161,7 @@ const waveBody = (p: ElementPalette): THREE.Group => {
       Math.PI - s.arc / 2,
       s.arc,
     );
-    const mesh = new THREE.Mesh(geo, fire(s.color, s.opacity));
+    const mesh = new THREE.Mesh(geo, liquid(s.opacity + 0.25));
     mesh.position.y = s.y;
     holder.add(mesh);
   }
@@ -2123,31 +2184,14 @@ const waveBody = (p: ElementPalette): THREE.Group => {
  * dust halo. Making this glow would read as a fireball with a brown tint, which
  * is exactly the trap the palette's `additive` flag exists to avoid.
  */
-const boulderBody = (radius: number, p: ElementPalette): THREE.Group => {
+const boulderBody = (radius:number, _p:ElementPalette) => {
   const holder = new THREE.Group();
-
-  const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 0), matter(p.mid));
-  rock.name = 'core';
-  rock.castShadow = true;
-  rock.scale.set(1, 0.86, 1.12);
-  holder.add(rock);
-
-  // Chips riding along with the main mass, so the lob reads as a broken lump
-  // of ground rather than a sphere.
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    const chip = new THREE.Mesh(
-      new THREE.TetrahedronGeometry(radius * (0.34 + i * 0.09), 0),
-      matter(i === 1 ? p.core : p.glow),
-    );
-    chip.position.set(Math.cos(a) * radius * 0.8, Math.sin(a) * radius * 0.55, radius * 0.3);
-    holder.add(chip);
-  }
-
-  const dust = new THREE.Mesh(new THREE.IcosahedronGeometry(radius * 1.45, 3), glow(p.glow, 0.14));
-  dust.name = 'corona';
-  holder.add(dust);
-
+  const stone = boulder(radius);
+  holder.add(stone);
+  holder.userData.anim = (_obj:THREE.Object3D, dt:number) => {
+    stone.rotation.x += dt*6;
+    stone.rotation.z += dt*2;
+  };
   return holder;
 };
 

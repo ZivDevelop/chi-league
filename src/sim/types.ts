@@ -436,6 +436,7 @@ export type SimEvent =
   /** `weight` is the hit normalised 0..1; see IMPACT.weightAtDamage. */
   | {
       type: 'hit';
+      ability?: string; height?: number; dirX?: number; dirZ?: number;
       target: FighterId;
       /** Attacker, when one exists (burn and rails have none in the duel). */
       by?: FighterId;
@@ -444,7 +445,7 @@ export type SimEvent =
       element: ElementId;
       weight: number;
     }
-  | { type: 'block'; target: FighterId; pos: Vec2 }
+  | { type: 'block'; element?: ElementId; ability?: string; height?: number; dirX?: number; dirZ?: number; target: FighterId; pos: Vec2 }
   /**
    * A timed block deflected a projectile aside (parry). `fighter` is the
    * blocker; `dirX/dirZ` is the direction the shot was kicked off in.

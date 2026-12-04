@@ -356,6 +356,7 @@ const resolveArc = (
   return applyDamage(world, {
     attacker: f,
     target: opponent,
+    ability: def.id,
     damage: def.damage,
     poiseDamage: def.poiseDamage,
     knockback: def.knockback,
@@ -405,11 +406,13 @@ const resolveHitscan = (
   return applyDamage(world, {
     attacker: f,
     target: opponent,
+    ability: def.id,
     damage: def.damage,
     poiseDamage: def.poiseDamage,
     knockback: def.knockback,
     dirX: dir.x,
     dirZ: dir.z,
+    height: beamHeight(opponent),
     pos: impact,
     element: f.element,
     status: def.status,
@@ -449,6 +452,7 @@ const resolveAoe = (
   return applyDamage(world, {
     attacker: f,
     target: opponent,
+    ability: def.id,
     damage: def.damage,
     poiseDamage: def.poiseDamage,
     knockback: def.knockback,
@@ -486,6 +490,7 @@ const resolveVortex = (world: WorldState, f: Fighter, opponent: Fighter, def: Ab
   const result = applyDamage(world, {
     attacker: f,
     target: opponent,
+    ability: def.id,
     damage: def.damage,
     poiseDamage: def.poiseDamage,
     knockback: 0,
@@ -710,6 +715,7 @@ export function resolveStudioHits(world: WorldState, f: Fighter): void {
       const result = applyDamage(world, {
         attacker: f,
         target: opponent,
+        ability: owner?.id, height: here.y,
         damage: box.damage,
         poiseDamage: box.poiseDamage,
         knockback: box.knockback,

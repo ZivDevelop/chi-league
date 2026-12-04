@@ -361,9 +361,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: calc(20px * var(-
 .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; flex-wrap: wrap; }
 .field { display: grid; gap: 6px; margin-bottom: 14px; }
 .field label { font-size: calc(19px * var(--ts, 1)); font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
-.field input[type='text'], .field select { background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line2); border-radius: 12px; color: var(--text); padding: 12px 14px; font: 600 calc(19px * var(--ts, 1)) var(--body); outline: none; }
+.field input[type='text'], .field input[type='password'], .field select { background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line2); border-radius: 12px; color: var(--text); padding: 12px 14px; font: 600 calc(19px * var(--ts, 1)) var(--body); outline: none; }
 .field select option { background: #1b1430; }
-.field input[type='text']:focus, .field select:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255, 207, 74, 0.2); }
+.field input[type='text']:focus, .field input[type='password']:focus, .field select:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255, 207, 74, 0.2); }
 .field-note { margin: 0; font-size: calc(16px * var(--ts, 1)); color: var(--muted); line-height: 1.4; }
 .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
 .swatch { width: 44px; height: 44px; border-radius: 12px; border: 2px solid transparent; cursor: pointer; display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; padding: 0; }

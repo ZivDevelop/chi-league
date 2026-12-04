@@ -538,7 +538,10 @@ export class MatchView implements FrameOwner {
     this.els.letterbox = h('div.letterbox', null, h('i'), h('i'));
     this.els.shot = h('div.shot-label');
     this.els.controls = h('div.controls');
-    root.append(this.els.letterbox, this.els.shot, this.els.hurt, this.els.tags, sb, terr, this.els.rosterH, this.els.rosterA, this.els.feed, this.els.banner, this.killFeed.el, this.els.controls);
+    // Playing, the screen keeps to what you fight with: no running commentary
+    // log or camera names (the kill feed and the announcer's voice cover them).
+    const coaching = this.humanSeat === undefined;
+    root.append(this.els.letterbox, ...(coaching ? [this.els.shot] : []), this.els.hurt, this.els.tags, sb, terr, this.els.rosterH, this.els.rosterA, ...(coaching ? [this.els.feed] : []), this.els.banner, this.killFeed.el, this.els.controls);
     if (this.humanSeat !== undefined) this.buildPlayerHud(root);
     this.buildRows();
     this.buildControls();
@@ -552,7 +555,9 @@ export class MatchView implements FrameOwner {
     this.els.you = h('div.you-bars', null, h('div.hb', null, (this.els.yh = h('i'))), h('div.cb', null, (this.els.yc = h('i'))), h('div.ub', null, (this.els.yu = h('i'))));
     this.els.clutchCue = h('div.clutch-cue', null, h('b', null, 'SHIFT'), ' SAVE!');
     this.els.saveChip = h('div.save-chip', { title: 'Edge save: Shift as you go over the edge. Once a round.' });
-    root.append(this.els.cross, this.els.you, this.els.tray, this.els.clutchCue, this.els.saveChip);
+    // The save chip stays built (its state still updates) but off screen: the
+    // SHIFT cue at the edge is the one prompt that matters.
+    root.append(this.els.cross, this.els.you, this.els.tray, this.els.clutchCue);
     this.buildTray();
   }
 
@@ -615,20 +620,8 @@ export class MatchView implements FrameOwner {
     while (this.seenPraise < list.length) {
       const p = list[this.seenPraise++];
       this.vo.hot(p.seat, p.kind as 'triple' | 'double' | 'amazing' | 'cooking');
-      const ours = (this.world.fighters[p.seat].team ?? 0) === this.opts.mine;
-      const who = short(this.match.benders[p.seat]).toUpperCase();
-      const box = this.match.box[p.seat];
-      if (p.kind === 'triple') this.banner(`${who} WIPES THEM OUT!`, ours ? 'good' : 'bad', 'Three knockouts in one round');
-      else if (p.kind === 'double') this.banner(`${who}: DOUBLE KO!`, ours ? 'good' : 'bad', `${box.knockouts} knockouts · ${Math.round(box.damage)} damage`);
-      else this.flashHot(`🔥 ${who} IS ON FIRE · ${box.knockouts} KO · ${Math.round(box.damage)} dmg`);
       this.engine.stage.cheer(0.9);
     }
-  }
-
-  private flashHot(text: string): void {
-    const flash = h('div.call-flash.hot', null, text);
-    this.hud.append(flash);
-    setTimeout(() => flash.remove(), 1800);
   }
 
   /** The second wind of the last bender standing: rings, banner, the call. */
@@ -1764,7 +1757,6 @@ export class MatchView implements FrameOwner {
           this.previous[e.fighter] = { x: f.pos.x, z: f.pos.z };
           this.views[e.fighter].snapTo(f.pos.x, f.pos.z);
           const ours = (f.team ?? 0) === mine;
-          this.banner('BACK IN IT!', ours ? 'good' : 'bad', `${short(this.match.benders[e.by]).toUpperCase()} drags ${short(this.match.benders[e.fighter]).toUpperCase()} back onto the deck`);
           this.vo.backInIt();
           stage.cheer(1.4);
           this.engine.sfx.standSurge();
@@ -1824,7 +1816,6 @@ export class MatchView implements FrameOwner {
         case 'clutch': {
           const f = w.fighters[e.fighter];
           const ours = (f.team ?? 0) === mine;
-          const who = short(this.match.benders[e.fighter]).toUpperCase();
           if (e.phase === 'start') {
             sfx.elemental(e.element, 1.5);
             if (e.element === 'earth') sfx.quake(false);
@@ -1833,7 +1824,6 @@ export class MatchView implements FrameOwner {
             else sfx.lob();
             kick(0.25);
             this.calledOut.delete(e.fighter);
-            this.banner(`${CLUTCH_NAME[e.element] ?? 'EDGE SAVE'}!`.toUpperCase(), ours ? 'good' : 'bad', `${who} refuses to go in the water`);
             this.vo.clutch(e.fighter);
             this.engine.stage.cheer(1.4);
             if (this.broadcasting) this.slowMo(elapsed, 0.9, 0.4);
@@ -1874,7 +1864,6 @@ export class MatchView implements FrameOwner {
             // A round condition gets its own beat before the fight, so nobody
             // walks into a crosswind wondering why their shots miss.
             const mod = this.world.round.modifier ? MODIFIERS[this.world.round.modifier] : null;
-            if (mod) setTimeout(() => { if (!this.paused && !this.disposed) this.banner(mod.name.toUpperCase(), '', mod.blurb, true); }, 700);
             setTimeout(() => { if (!this.paused && !this.disposed) this.banner('BEND!', 'good', mod ? mod.name : '', true); }, mod ? 1500 : 1000);
           }
           break;

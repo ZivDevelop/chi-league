@@ -32,7 +32,7 @@ export const MODIFIERS: Record<RoundModifier, ModifierInfo> = {
 const ALL = Object.keys(MODIFIERS) as RoundModifier[];
 
 /** Chance a round from round 2 on gets a condition. Not every round, so a plain one still feels like home. */
-export const MODIFIER_CHANCE = 0.6;
+export const MODIFIER_CHANCE = 0; // Off: every round plays under the same rules.
 
 /** Knockback taken under Heavy Hands. Read by the league runner. */
 export const HEAVY_KNOCKBACK = 1.3;
@@ -54,22 +54,18 @@ const WIND = 7;
  */
 export interface VenueInfo { name: string; feature: string }
 export const VENUES: VenueInfo[] = [
-  { name: 'The Fishmarket Pit', feature: 'Rock piles on the halfway line, and a clay deck that slides underfoot.' },
-  { name: 'Kettle Bay Docks', feature: 'The floating stage is listing. Everyone drifts toward the low rail.' },
+  { name: 'The Fishmarket Pit', feature: 'Two low rock piles on the halfway line. Jump them or blast through.' },
+  { name: 'Kettle Bay Docks', feature: 'An open harbor stage over the water. Mind the edges.' },
   { name: 'Jade Harbor Pavilion', feature: 'Two stone pillars on the halfway line: cover for anyone, until they crumble.' },
   { name: 'The Grand Arena', feature: 'A clean deck under the big lights. Nowhere to hide.' },
 ];
-/** Mudpit clay: a little less grip than a proper deck. */
-const MUD_TRACTION = 0.75;
-/** Harbor list: sideways drift, units/s. Enough to notice, never enough to fight. */
-const LIST = 0.7;
 
 /** Puts the venue's props on the deck for this round. Called after the deck is cleared. */
 export const setUpVenue = (world: WorldState): void => {
   const v = world.venue;
   world.round.list = 0;
   if (v === undefined) return;
-  if (v === 1) world.round.list = random(world.rng) < 0.5 ? -LIST : LIST;
+  // The listing deck no longer drifts: a random shove nobody can read.
   const prop = (x: number, height: number, halfWidth: number, thickness: number, hp: number): void => {
     const obstacle = {
       id: world.nextObstacleId++, owner: -1, y: 0, pos: { x, z: 0 }, yaw: 0,
@@ -86,7 +82,7 @@ export const setUpVenue = (world: WorldState): void => {
 
 /** Ground grip for this round: the condition, then the venue's deck. */
 export const tractionFor = (world: WorldState): number =>
-  (world.round.modifier === 'slick' ? SLICK_TRACTION : 1) * (world.venue === 0 ? MUD_TRACTION : 1);
+  (world.round.modifier === 'slick' ? SLICK_TRACTION : 1) * 1;
 
 /** Picks (or skips) this round's condition. Never the same one twice running. */
 export const rollModifier = (world: WorldState): void => {
@@ -94,7 +90,7 @@ export const rollModifier = (world: WorldState): void => {
   const last = r.modifier ?? null;
   r.modifier = null;
   r.wind = 0;
-  if (r.number < 2) return;
+  if (r.number < 2 || MODIFIER_CHANCE <= 0) return;
   if (random(world.rng) >= MODIFIER_CHANCE) return;
   const options = ALL.filter((m) => m !== last);
   r.modifier = options[Math.floor(random(world.rng) * options.length)];

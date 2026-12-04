@@ -1,3 +1,4 @@
+import { liquid, sandstone } from './substances';
 /**
  * Bespoke projectile models, keyed by ability id: what flies should look like
  * its name. A Puddle Bomb is a wobbling blob of water, not a blue fireball; a
@@ -216,29 +217,37 @@ const firecracker: Model = (r, pal) => {
 // ----------------------------------------------------------------- water --
 
 /** A sphere of water: clear skin, a bright core and ripples running round it. */
-const waterOrb: Model = (r, pal) => {
-  const h = new THREE.Group();
-  h.add(mesh(new THREE.SphereGeometry(r * 0.95, 20, 14), fire(pal.mid, 0.45), 'body'));
-  h.add(mesh(new THREE.SphereGeometry(r * 0.5, 14, 10), fire(pal.core, 0.6), 'core'));
-  for (let i = 0; i < 2; i++) {
-    const ring = mesh(new THREE.TorusGeometry(r * (1.05 + i * 0.12), r * 0.06, 6, 32), fire(pal.core, 0.7), `ring${i}`);
-    ring.rotation.y = i * Math.PI / 2;
-    h.add(ring);
-  }
-  h.add(mesh(tailCone(r * 0.75, r * 5), fire(pal.glow, 0.25)));
-  light(h, pal.glow, 10, 7);
-  h.userData.anim = ((o, dt, t, p) => {
-    const b = o.getObjectByName('body');
-    if (b) b.scale.set(1 + Math.sin(t * 18 + p.id) * 0.08, 1 - Math.sin(t * 18 + p.id) * 0.08, 1);
-    for (let i = 0; i < 2; i++) { const g = o.getObjectByName(`ring${i}`); if (g) g.rotation.x += dt * (6 + i * 3); }
+const waterOrb: Model = (r) => {
+  const holder=new THREE.Group();
+  const head=mesh(new THREE.SphereGeometry(r,22,14),liquid(),'body');
+  holder.add(head);
+  // A trailing tongue narrows to a thread, then breaks into separated beads.
+  const profile=[new THREE.Vector2(0,0),new THREE.Vector2(0.7*r,0.1*r),
+    new THREE.Vector2(0.62*r,1.3*r),new THREE.Vector2(0.32*r,2.9*r),
+    new THREE.Vector2(0.12*r,4.5*r),new THREE.Vector2(0.01,5.3*r)];
+  const tail=mesh(new THREE.LatheGeometry(profile,14),liquid(0.85));
+  tail.geometry.rotateX(Math.PI/2);holder.add(tail);
+  const beads=Array.from({length:4},(_,i)=>{
+    const bead=mesh(new THREE.SphereGeometry(r*(0.20-i*0.032),8,6),liquid(0.9));
+    holder.add(bead);return bead;
+  });
+  holder.userData.anim=((_o,_dt,t,p)=>{
+    const phase=t*18+p.id;
+    head.scale.set(1.14+0.13*Math.sin(phase),1.02-0.10*Math.sin(phase),1.48);
+    tail.rotation.y=0.13*Math.sin(phase);
+    beads.forEach((bead,i)=>{
+      const u=(i+t*7)%4;
+      bead.position.set(r*Math.sin(phase-u)*0.48,-r*u*u*0.07,r*(4+u*0.90));
+      bead.scale.set(1,1,1.5);
+    });
   }) as ModelAnim;
-  return h;
+  return holder;
 };
 
 /** A wobbling water bomb with droplets orbiting it. */
 const waterBlob: Model = (r, pal) => {
   const h = new THREE.Group();
-  h.add(mesh(new THREE.IcosahedronGeometry(r, 3), fire(pal.mid, 0.55), 'body'));
+  h.add(mesh(new THREE.IcosahedronGeometry(r, 3), liquid( 0.55), 'body'));
   h.add(mesh(new THREE.IcosahedronGeometry(r * 0.6, 2), fire(pal.core, 0.55), 'core'));
   for (let i = 0; i < 5; i++) h.add(mesh(new THREE.SphereGeometry(r * 0.16, 8, 6), fire(pal.core, 0.85), `d${i}`));
   light(h, pal.glow, 9, 7);
@@ -257,7 +266,7 @@ const waterBlob: Model = (r, pal) => {
 /** A geyser jet: a fast column of water with a foaming head. */
 const waterJet: Model = (r, pal) => {
   const h = new THREE.Group();
-  const jet = mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.3, r * 7, 12, 1, true), fire(pal.mid, 0.55), 'body');
+  const jet = mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.3, r * 7, 12, 1, true), liquid( 0.55), 'body');
   jet.rotation.x = Math.PI / 2;
   jet.position.z = r * 3.2;
   h.add(jet);
@@ -362,7 +371,7 @@ const wave: Model = (r, pal) => {
   const h = new THREE.Group();
   const width = 2.4;
   // The swell: a stretched dome, wide across the deck and low along it.
-  const swell = mesh(new THREE.SphereGeometry(r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), fire(pal.mid, 0.5), 'body');
+  const swell = mesh(new THREE.SphereGeometry(r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), liquid(0.83), 'body');
   swell.scale.set(width, 1.5, 1.1);
   h.add(swell);
   // The curl: a torus arc in the YZ plane, stretched across X into a sheet.
@@ -402,14 +411,13 @@ const stoneDisc: Model = (r, pal) => {
   const h = new THREE.Group();
   const disc = new THREE.Group();
   disc.name = 'disc';
-  disc.add(mesh(new THREE.CylinderGeometry(r * 1.05, r * 1.05, r * 0.32, 9), matter(pal.mid)));
-  const rim = mesh(new THREE.TorusGeometry(r * 1.02, r * 0.09, 6, 9), matter(pal.glow));
+  disc.add(mesh(new THREE.CylinderGeometry(r * 1.05, r * 1.05, r * 0.32, 9), sandstone(pal.mid)));
+  const rim = mesh(new THREE.TorusGeometry(r * 1.02, r * 0.09, 6, 9), sandstone(pal.glow));
   rim.rotation.x = Math.PI / 2;
   disc.add(rim);
-  const boss = mesh(new THREE.CylinderGeometry(r * 0.3, r * 0.3, r * 0.4, 6), matter(pal.core));
+  const boss = mesh(new THREE.CylinderGeometry(r * 0.3, r * 0.3, r * 0.4, 6), sandstone(pal.core));
   disc.add(boss);
   h.add(disc);
-  h.add(mesh(tailCone(r * 0.7, r * 3.5), glow(pal.core, 0.12)));
   h.userData.anim = ((o, dt) => {
     const d = o.getObjectByName('disc');
     if (d) d.rotation.y += dt * 18;
@@ -420,12 +428,11 @@ const stoneDisc: Model = (r, pal) => {
 /** A slab: a squared-off block of stone cut from the deck. */
 const slab: Model = (r, pal) => {
   const h = new THREE.Group();
-  const block = mesh(new THREE.BoxGeometry(r * 1.9, r * 1.2, r * 0.6), matter(pal.mid), 'block');
+  const block = mesh(new THREE.BoxGeometry(r * 1.9, r * 1.2, r * 0.6), sandstone(pal.mid), 'block');
   h.add(block);
-  const edge = mesh(new THREE.BoxGeometry(r * 1.95, r * 0.18, r * 0.65), matter(pal.glow));
+  const edge = mesh(new THREE.BoxGeometry(r * 1.95, r * 0.18, r * 0.65), sandstone(pal.glow));
   edge.position.y = r * 0.6;
   block.add(edge);
-  h.add(mesh(tailCone(r * 0.8, r * 3.5), glow(pal.core, 0.12)));
   h.userData.anim = ((o, dt) => {
     const b = o.getObjectByName('block');
     if (b) b.rotation.x += dt * 4;
@@ -439,12 +446,11 @@ const pebbles: Model = (r, pal, p) => {
   const g = new THREE.Group();
   g.name = 'g';
   for (let i = 0; i < 7; i++) {
-    const s = mesh(new THREE.DodecahedronGeometry(r * (0.25 + jitter(p.id, i) * 0.25), 0), matter(i % 3 ? pal.mid : pal.core));
+    const s = mesh(new THREE.DodecahedronGeometry(r * (0.25 + jitter(p.id, i) * 0.25), 0), sandstone(i % 3 ? pal.mid : pal.core));
     s.position.set((jitter(p.id, i + 5) - 0.5) * r * 1.8, (jitter(p.id, i + 11) - 0.5) * r * 1.2, (jitter(p.id, i + 19) - 0.5) * r * 2.4);
     g.add(s);
   }
   h.add(g);
-  h.add(mesh(new THREE.IcosahedronGeometry(r * 1.4, 2), glow(pal.core, 0.12)));
   h.userData.anim = ((o, dt) => {
     const gg = o.getObjectByName('g');
     if (gg) gg.children.forEach((c, i) => { c.rotation.x += dt * (8 + i); c.rotation.y += dt * (5 + i); });
@@ -455,10 +461,9 @@ const pebbles: Model = (r, pal, p) => {
 /** A skipping stone: a flat, smooth oval spinning on its face. */
 const skipStone: Model = (r, pal) => {
   const h = new THREE.Group();
-  const stone = mesh(new THREE.SphereGeometry(r, 14, 8), matter(pal.core), 'stone');
+  const stone = mesh(new THREE.SphereGeometry(r, 14, 8), sandstone(pal.core), 'stone');
   stone.scale.set(1.25, 0.35, 1);
   h.add(stone);
-  h.add(mesh(tailCone(r * 0.6, r * 3), glow(pal.core, 0.12)));
   h.userData.anim = ((o, dt) => {
     const s = o.getObjectByName('stone');
     if (s) s.rotation.y += dt * 20;
@@ -470,7 +475,7 @@ const skipStone: Model = (r, pal) => {
 const tremor: Model = (r, pal) => {
   const h = new THREE.Group();
   for (let i = 0; i < 5; i++) {
-    const spike = mesh(new THREE.ConeGeometry(r * (0.55 - i * 0.07), r * (1.8 - i * 0.25), 5), matter(i % 2 ? pal.mid : pal.glow), `k${i}`);
+    const spike = mesh(new THREE.ConeGeometry(r * (0.55 - i * 0.07), r * (1.8 - i * 0.25), 5), sandstone(i % 2 ? pal.mid : pal.glow), `k${i}`);
     spike.position.set(((i % 2) - 0.5) * r * 0.5, 0, i * r * 0.85);
     h.add(spike);
   }
@@ -487,13 +492,13 @@ const tremor: Model = (r, pal) => {
 /** Quicksand: a sagging ball of wet sand that drips as it flies. */
 const sandBlob: Model = (r) => {
   const h = new THREE.Group();
-  h.add(mesh(new THREE.IcosahedronGeometry(r, 2), matter(SAND.body), 'body'));
-  const swirl = mesh(new THREE.TorusGeometry(r * 0.75, r * 0.1, 6, 30), matter(SAND.dark), 'swirl');
+  h.add(mesh(new THREE.IcosahedronGeometry(r, 2), sandstone(SAND.body), 'body'));
+  const swirl = mesh(new THREE.TorusGeometry(r * 0.75, r * 0.1, 6, 30), sandstone(SAND.dark), 'swirl');
   swirl.rotation.x = Math.PI / 2;
   swirl.position.y = r * 0.55;
   h.add(swirl);
   for (let i = 0; i < 3; i++) {
-    const drip = mesh(new THREE.SphereGeometry(r * 0.22, 8, 6), matter(SAND.wet), `d${i}`);
+    const drip = mesh(new THREE.SphereGeometry(r * 0.22, 8, 6), sandstone(SAND.wet), `d${i}`);
     h.add(drip);
   }
   h.add(mesh(new THREE.IcosahedronGeometry(r * 1.4, 2), glow(SAND.body, 0.14)));
@@ -516,14 +521,13 @@ const rubble: Model = (r, pal, p) => {
   const pile = new THREE.Group();
   pile.name = 'pile';
   for (let i = 0; i < 8; i++) {
-    const rock = mesh(new THREE.DodecahedronGeometry(r * (0.32 + jitter(p.id, i) * 0.3), 0), matter(i % 3 === 0 ? pal.core : i % 2 ? pal.mid : pal.glow));
+    const rock = mesh(new THREE.DodecahedronGeometry(r * (0.32 + jitter(p.id, i) * 0.3), 0), sandstone(i % 3 === 0 ? pal.core : i % 2 ? pal.mid : pal.glow));
     const a = (i / 8) * Math.PI * 2;
     rock.position.set(Math.cos(a) * r * 0.6, Math.sin(a) * r * 0.5, (jitter(p.id, i + 3) - 0.5) * r);
     pile.add(rock);
   }
   h.add(pile);
   h.add(mesh(new THREE.IcosahedronGeometry(r * 1.5, 2), glow(pal.glow, 0.16)));
-  h.add(mesh(tailCone(r * 1.1, r * 4), glow(pal.core, 0.12)));
   h.userData.anim = ((o, dt) => {
     const pl = o.getObjectByName('pile');
     if (pl) pl.rotation.x -= dt * 6;
@@ -540,15 +544,15 @@ const twister: Model = (r, pal) => {
   funnel.name = 'funnel';
   for (let i = 0; i < 6; i++) {
     const k = i / 5;
-    const ring = mesh(new THREE.TorusGeometry(r * (0.35 + k * 0.85), r * 0.07, 5, 28, Math.PI * 1.6), fire(i % 2 ? pal.core : pal.mid, 0.6 + (1 - k) * 0.25));
+    const ring = mesh(new THREE.TorusGeometry(r * (0.35 + k * 0.85), r * 0.07, 5, 28, Math.PI * 1.6), fire(i % 2 ? pal.core : pal.mid, 0.24 + (1 - k) * 0.13));
     ring.rotation.x = Math.PI / 2;
     ring.position.y = -r * 0.6 + i * r * 0.42;
     ring.rotation.z = i * 0.9;
     funnel.add(ring);
   }
   h.add(funnel);
-  h.add(mesh(new THREE.CylinderGeometry(r * 1.2, r * 0.3, r * 2.6, 16, 1, true), fire(pal.glow, 0.16)));
-  light(h, pal.glow, 8, 7);
+  h.add(mesh(new THREE.CylinderGeometry(r * 1.2, r * 0.3, r * 2.6, 16, 1, true), fire(pal.glow, 0.035)));
+  light(h, pal.glow, 3, 5);
   h.userData.anim = ((o, dt, t, p) => {
     const f = o.getObjectByName('funnel');
     if (!f) return;
@@ -608,6 +612,7 @@ export const PROJECTILE_MODELS: Record<string, Model> = {
   meteor_shower: meteor,
   firecracker_string: firecracker,
   // Water.
+  triple_tide: wave,
   tide_bolt: waterOrb,
   eel_shot: eel,
   hail_burst: hail,

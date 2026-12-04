@@ -160,6 +160,8 @@ export const heal = (world: WorldState, f: Fighter, amount: number): void => {
 };
 
 export interface DamageInput {
+  ability?: string;
+  height?: number;
   attacker: Fighter;
   target: Fighter;
   damage: number;
@@ -383,10 +385,12 @@ export const applyDamage = (world: WorldState, input: DamageInput): DamageResult
     target.flinchDirZ = input.dirZ;
   }
 
+  const contact = { ability: input.ability ?? attacker.activeAbility ?? undefined, height: input.height ?? target.y + 1.15, dirX: input.dirX, dirZ: input.dirZ };
   world.events.push(
     blocked
-      ? { type: 'block', target: target.id, pos: { x: input.pos.x, z: input.pos.z } }
+      ? { ...contact, element: input.element, type: 'block', target: target.id, pos: { x: input.pos.x, z: input.pos.z } }
       : {
+          ...contact,
           type: 'hit',
           target: target.id,
           by: attacker.id,

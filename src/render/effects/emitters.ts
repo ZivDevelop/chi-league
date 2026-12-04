@@ -300,8 +300,8 @@ export const spray = (
       life: (o.life ?? 0.9) * rand(0.6, 1.15),
       size: size * rand(0.6, 1.5), endSize: size * 0.6,
       gravity: 11, drag: 0.9, floor: 0.03,
-      sprite: SPRITE.DROP, ramp: RAMP.SOLID, color, alpha: 0.85,
-      blend: BLEND.ALPHA, stretch: 0.9,
+      sprite: SPRITE.DROP2, ramp: RAMP.SOLID, color, alpha: 0.85,
+      blend: BLEND.ALPHA, stretch: 0.12,
     });
   }
   const m = o.mist ?? Math.round(count * 0.35);

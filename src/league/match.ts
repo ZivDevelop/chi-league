@@ -39,7 +39,7 @@ import { STAT_IDS, type Bender, type StatId, type Stats, type Tactics, type Team
  * is (`grit`); the Clutch quirk adds to it.
  */
 export const LAST_STAND = {
-  enabled: true,
+  enabled: false, // Off: the Clutch 1v1 is the last-bender moment now.
   power: [1, 1.1, 1.26],
   resist: [1, 0.86, 0.74],
   stability: [1, 0.86, 0.72],

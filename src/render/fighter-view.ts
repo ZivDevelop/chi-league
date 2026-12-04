@@ -836,7 +836,7 @@ export class FighterView implements LimbSource {
     (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.36 * heightFade;
 
     const dashing = f.state === 'dash';
-    this.trail.visible = dashing && !!f.activeAbility && speed > 6;
+    this.trail.visible = dashing && !!f.activeAbility && f.activeAbility !== 'blaze_dash' && speed > 6;
     if (this.trail.visible) {
       this.trail.position.y = f.y + 1.0;
       this.trail.scale.set(1, 1, THREE.MathUtils.clamp(speed / FIGHTER.dodgeSpeed, 0.5, 1.6));

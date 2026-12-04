@@ -239,6 +239,7 @@ const shatter = (world: WorldState, p: Projectile, x: number, z: number): void =
   applyDamage(world, {
     attacker: world.fighters[p.owner],
     target,
+    ability: p.ability, height: p.height,
     damage: spec.damage,
     poiseDamage: spec.poiseDamage,
     knockback: spec.knockback,
@@ -573,6 +574,7 @@ export const updateProjectiles = (world: WorldState): void => {
         dirZ: p.vel.z / len,
         pos: hit,
         element: p.element,
+        ability: p.ability, height: p.height,
         status: p.status,
         hitstop: p.hitstop,
       });

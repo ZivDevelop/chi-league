@@ -1,3 +1,4 @@
+import { assemble, boulder, isIce, liquid } from './substances';
 /**
  * THE ELEMENT ON THE BODY.
  *
@@ -26,7 +27,7 @@ import { activeAbilityOf, chainStepOf } from '@/data/elements';
 import type { Fighter, WorldState } from '@/sim/types';
 import { yawToDir } from '@/sim/vec';
 import { limbsOf, LIMBS, type Limb } from '../limbs';
-import { matter, paletteOf } from '../materials';
+import { paletteOf } from '../materials';
 import { moveTrackFor } from '../move-anim';
 import { BLEND, RAMP, SPRITE } from '../particles';
 import { debris, dust, flames, scaled, shockRing, sparks, spray, windStreaks } from './emitters';
@@ -36,7 +37,7 @@ import type { EffectContext } from './types';
 
 const TAU = Math.PI * 2;
 const rand = (a: number, b: number): number => a + Math.random() * (b - a);
-const rockGeo = (): THREE.BufferGeometry => new THREE.DodecahedronGeometry(1, 0);
+
 
 /** Which limb a move throws from: the foot for kicks and stomps, else the leading hand. */
 export const castingLimb = (f: Fighter, ability: string): Limb => {
@@ -67,7 +68,9 @@ interface Held {
   orbit: number;
   acc: number;
   at: THREE.Vector3;
-  rock?: THREE.Mesh;
+  rock?: THREE.Group;
+  crystal?: THREE.Mesh;
+  current?: THREE.Mesh;
   rockFrom?: THREE.Vector3;
   ring: string[];
 }
@@ -97,18 +100,35 @@ export class HeldElements {
       // The stance tears a slab out of the floor just ahead of the lead foot.
       const d = yawToDir(f.yaw);
       const g = this.ctx.groundAt?.(f.pos.x, f.pos.z) ?? 0;
-      const p = paletteOf('earth');
-      const rock = fxPool.mesh('held-rock', rockGeo, `held-rock-${p.mid}`, () => matter(0x8a6a48));
-      const size = def?.kind === 'projectile' ? 0.16 + Math.min(0.14, seconds * 0.2) : 0.22;
-      rock.scale.set(size, size * 0.8, size * 1.1);
+      const size = def?.projectile?.radius ?? 0.29;
+      const rock = boulder(size);
+      if (/disc|skipping/.test(ability)) rock.scale.y *= 0.32;
+      assemble(rock,0);
       h.rockFrom = new THREE.Vector3(f.pos.x + d.x * 0.75, g - size, f.pos.z + d.z * 0.75);
       rock.position.copy(h.rockFrom);
-      rock.rotation.set(Math.random() * TAU, Math.random() * TAU, 0);
+      rock.rotation.y = -f.yaw;
       this.ctx.group.add(rock);
       h.rock = rock;
       debris(this.ctx.particles, h.rockFrom.x, g + 0.05, h.rockFrom.z, 8, 3, 0x7a5a3a, { size: 0.08 });
       dust(this.ctx.particles, h.rockFrom.x, g, h.rockFrom.z, 5, 0.35, { size: 0.5, speed: 1.2, rise: 0.4, life: 0.8, alpha: 0.5 });
       decal(this.ctx, 'crack', h.rockFrom.x, h.rockFrom.z, 0.55, { life: 1.4, y: g + 0.02 });
+    }
+    if (f.element === 'water') {
+      h.current = fxPool.mesh('held-water-curl',()=>{
+        const points=Array.from({length:23},(_,i)=>{
+          const u=i/22,a=u*4.5;
+          return new THREE.Vector3(Math.cos(a)*(0.40+u*0.17),u*0.7-0.38,Math.sin(a)*0.48);
+        });
+        return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),28,0.15,8,false);
+      },'held-water',liquid);
+      h.current.position.copy(h.at);h.current.scale.setScalar(0.1);
+      this.ctx.group.add(h.current);
+    }
+    if (f.element === 'water' && isIce(ability)) {
+      h.crystal = fxPool.mesh('forming-ice',()=>new THREE.OctahedronGeometry(1),'rime',
+        ()=>new THREE.MeshStandardMaterial({color:0xa2dbe9,roughness:0.19,flatShading:true}));
+      h.crystal.visible=false;
+      this.ctx.group.add(h.crystal);
     }
     this.held.set(f.id, h);
     void world;
@@ -158,8 +178,13 @@ export class HeldElements {
     if (!h) return;
     h.done = true;
     for (const key of h.ring) this.ctx.ribbons?.release(key);
+    if(h.current) fxPool.reclaim(h.current);
+    if(h.crystal) fxPool.reclaim(h.crystal);
     const rock = h.rock;
-    if (rock) {
+    if(rock && thrown && h.kind==='projectile'){
+      this.ctx.group.remove(rock);
+      fxPool.reclaim(rock);
+    } else if (rock) {
       this.ctx.group.remove(rock);
       const v = thrown && fling ? fling.clone().multiplyScalar(h.kind === 'projectile' ? 26 : 4) : new THREE.Vector3(0, -6, 0);
       if (thrown && h.kind !== 'projectile') v.y = -9;
@@ -208,6 +233,19 @@ export class HeldElements {
 
     switch (h.element) {
       case 'water': {
+        if(h.current){
+          h.current.position.copy(at);
+          h.current.rotation.set(0.3,-f.yaw+t*4.4,0.55);
+          const gather=0.28+0.72*Math.sin(Math.min(1,t*1.6)*Math.PI*0.5);
+          h.current.scale.setScalar(gather*(h.crystal ? 1-0.87*t*t : 1));
+        }
+        if(h.crystal){
+          const frost=THREE.MathUtils.smoothstep(t,0.35,0.95);
+          h.crystal.visible=frost>0;
+          h.crystal.position.copy(at);
+          h.crystal.rotation.y=-f.yaw;
+          h.crystal.scale.set(0.12*frost,0.14*frost,0.38*frost);
+        }
         // Two strands circling the hand, in the plane across the body.
         h.orbit += dt * (7 + 12 * t);
         const r = 0.2 * (1.15 - 0.45 * t) * (0.7 + 0.3 * weight);
@@ -255,7 +293,7 @@ export class HeldElements {
           const mid = new THREE.Vector3(h.rockFrom.x, ground + 0.75, h.rockFrom.z);
           if (t < 0.5) rock.position.lerpVectors(h.rockFrom, mid, lift);
           else rock.position.lerpVectors(mid, hover, THREE.MathUtils.smoothstep(t, 0.5, 0.85));
-          rock.rotation.y += dt * 2.5; rock.rotation.x += dt * 1.2;
+          assemble(rock, THREE.MathUtils.smoothstep(t,0.08,0.87));
           if (Math.random() < dt * 20) ps.emit({ x: rock.position.x + rand(-0.1, 0.1), y: rock.position.y - 0.1, z: rock.position.z + rand(-0.1, 0.1), vy: -1, life: 0.5, size: 0.05, endSize: 0.03,
             gravity: 9, rotation: Math.random() * TAU, sprite: SPRITE.CHIP, ramp: RAMP.SOLID, color: 0x7a5a3a, blend: BLEND.ALPHA });
         } else {
@@ -329,6 +367,7 @@ export class LimbTrails {
 
   /** How strongly to trail right now: the snap of the strike and the first stretch of recovery. */
   private window(world: WorldState, f: Fighter): number {
+    if (f.activeAbility === 'blaze_dash') return 0;
     if (f.state === 'active' || f.state === 'dash') return 1;
     if (f.state === 'cast') {
       const t = (world.tick - f.castStartedAt) / Math.max(1, f.stateUntil - f.castStartedAt);
