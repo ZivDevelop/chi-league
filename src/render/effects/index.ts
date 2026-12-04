@@ -12,6 +12,7 @@ import { FIRE_EFFECTS } from './fire';
 import { ULTIMATE_EFFECTS } from './ultimates';
 import { WATER_EFFECTS } from './water';
 import { MOVE_EFFECTS } from './moves';
+import { SIGNATURE_EFFECTS } from './signature';
 import type { AbilityEffects } from './types';
 
 // Keyed by ability id, so the four element files can never collide.
@@ -22,6 +23,8 @@ const EFFECTS: Record<string, AbilityEffects> = {
   ...EARTH_EFFECTS,
   ...ULTIMATE_EFFECTS,
   ...MOVE_EFFECTS,
+  // Bespoke looks for the moves that used to fall back to the generic visuals.
+  ...SIGNATURE_EFFECTS,
 };
 
 export const effectsFor = (ability: string): AbilityEffects | undefined => EFFECTS[ability];

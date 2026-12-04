@@ -4,6 +4,7 @@ import type { Appearance } from '@/data/appearance';
 import * as THREE from 'three';
 import { martialAccent, sampleMove, trackFromPair, type MoveTrack } from './animation';
 import { moveTrackFor } from './move-anim';
+import { registerLimbs, unregisterLimbs, type Limb, type LimbSource } from './limbs';
 import { DodgeAura, dodgeMotion } from './dodge';
 import { FIGHTER, IMPACT } from '@/data/arena';
 import { activeAbilityOf, chainStepOf, getKit } from '@/data/elements';
@@ -52,10 +53,12 @@ const WHITE = new THREE.Color(0xffffff);
  * with what the hitboxes are actually doing — the windup you see IS the windup
  * you can punish.
  */
-export class FighterView {
+export class FighterView implements LimbSource {
   readonly group = new THREE.Group();
 
   private readonly rig: Rig;
+  /** The fighter id this view registered its limbs under (see ./limbs). */
+  private limbId = -1;
   private readonly aura: THREE.Mesh;
   /** Gold rings under a bender on a Last Stand. */
   private readonly standRing: THREE.Group;
@@ -165,6 +168,13 @@ export class FighterView {
     this.lastZ = fighter.pos.z;
   }
 
+  /** A hand or foot in world space, as last posed (see ./limbs). */
+  limbPosition(limb: Limb, out: THREE.Vector3): THREE.Vector3 {
+    if (this.skin) return this.skin.anchors[limb].getWorldPosition(out);
+    if (limb === 'handL' || limb === 'handR') return this.rig[limb].getWorldPosition(out);
+    return this.rig[limb === 'footL' ? 'kneeL' : 'kneeR'].localToWorld(out.set(0, -0.46, -0.05));
+  }
+
   /** Sample the actual animated hand at release, before the next render frame. */
   emissionPoint(world: WorldState, f: Fighter): THREE.Vector3 {
     this.sync(world, f, f.pos.x, f.pos.z, 0, world.tick / TICK_RATE);
@@ -261,6 +271,8 @@ export class FighterView {
   ): void {
     if (!this.skin && skinnedReady() && skinnedEnabled()) this.attachSkin(fighter);
     if (this.skin) { this.skin.force = false; this.skin.headScale = 1; }
+    registerLimbs(fighter.id, this);
+    this.limbId = fighter.id;
     this.flinchForward = 0; this.flinchSide = 0;
     if(this.executionGlow){for(const material of this.heatMaterials()){material.emissive.setHex(0);material.emissiveIntensity=1;}this.executionGlow=false;}
     this.rig.neck.position.set(0,.615,0);this.rig.neck.scale.setScalar(1);this.rig.neck.visible=true;
@@ -880,6 +892,7 @@ export class FighterView {
   }
 
   dispose(): void {
+    if (this.limbId >= 0) unregisterLimbs(this.limbId, this);
     this.skin?.dispose();
     this.skin = null;
     this.studioClips.forEach(c=>c.dispose());

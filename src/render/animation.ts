@@ -1,4 +1,4 @@
-import { GUARD, lerpPose, type AbilityPose, type Pose } from './poses';
+import { GUARD, lerpPose, type AbilityPose, type JointName, type Pose } from './poses';
 import type { ElementId } from '@/data/elements';
 
 const smooth = (t: number) => { const x = Math.max(0, Math.min(1,t)); return x*x*(3-2*x); };
@@ -35,7 +35,42 @@ export interface MoveTrack {
   beats?: 3;
   /** 'fixed' tracks are already authored for the hand the sim releases from and are never mirrored. */
   side?: 'auto' | 'fixed';
+  /**
+   * The overshoot just past contact: the body keeps travelling after the
+   * element leaves it. Defaults to the strike pushed further along its own
+   * load→strike line (see `overshootOf`).
+   */
+  through?: Pose;
+  /** How far the default overshoot carries past the strike (0.24 when omitted). */
+  carry?: number;
 }
+
+/**
+ * Joints that carry the coil and the overshoot. Legs are left alone: knees
+ * pushed past their authored angle fold the wrong way, and the stance is what
+ * the coil pushes against.
+ */
+const UPPER: JointName[] = ['hips', 'spine', 'neck', 'shoulderL', 'elbowL', 'shoulderR', 'elbowR'];
+const LIMIT: Partial<Record<JointName, number>> = { hips: 1.4, spine: 1.2, neck: 0.7 };
+
+/** `a` pushed away from `b` by `k` on the upper body: a deeper coil, or a carry past contact. */
+const extrapolate = (a: Pose, b: Pose, k: number): Pose => {
+  const out: Pose = { ...a };
+  for (const joint of UPPER) {
+    const from = a[joint] ?? [0, 0, 0], to = b[joint] ?? [0, 0, 0];
+    const lim = LIMIT[joint] ?? 3.2;
+    const v = [0, 1, 2].map((i) => Math.max(-lim, Math.min(lim, from[i] + (from[i] - to[i]) * k))) as [number, number, number];
+    // Elbows only bend one way.
+    if (joint === 'elbowL' || joint === 'elbowR') v[0] = Math.min(-0.02, v[0]);
+    out[joint] = v;
+  }
+  return out;
+};
+
+/** The coil: the load pushed further from the strike, so the release has somewhere to come from. */
+const deepCoil = (track: MoveTrack): Pose => extrapolate(track.load, track.strike, track.beats === 3 ? 0.12 : 0.2);
+/** Contact, carried on: the arm and torso keep going after the release. */
+export const overshootOf = (track: MoveTrack): Pose => track.through ?? extrapolate(track.strike, track.load, track.carry ?? 0.24);
 
 export interface MoveSample { pose: Pose; rise: number }
 
@@ -65,7 +100,7 @@ export function sampleMove(track: MoveTrack, phase: 'cast' | 'active' | 'recover
   const turns = (track.spin ?? 0) * Math.PI * 2;
   const E: Key = { pose: entry, rise: 0, yaw: 0 };
   const A: Key = { pose: track.anticipate, rise: r[0], yaw: 0 };
-  const L: Key = { pose: track.load, rise: r[1], yaw: turns ? Math.sign(turns) * 0.45 : 0 };
+  const L: Key = { pose: deepCoil(track), rise: r[1], yaw: turns ? Math.sign(turns) * 0.6 : 0 };
   const S: Key = { pose: track.strike, rise: r[2], yaw: -turns };
   let out: MoveSample & { yaw: number };
   if (phase === 'cast') {
@@ -86,8 +121,9 @@ export function sampleMove(track: MoveTrack, phase: 'cast' | 'active' | 'recover
       // Contact needs a few frames of visible snap however short the cast is.
       const strikeFrac = Math.min(0.5, Math.max(0.24, (span <= 8 ? span * 0.45 : Math.min(6, span * 0.35)) / span));
       const pre = 1 - strikeFrac;
-      // Very short jabs go straight into the load; anything longer shows the anticipation first.
-      const antEnd = span <= 6 ? 0 : pre * 0.4;
+      // Very short jabs go straight into the load; anything longer spends most of
+      // the wind-up gathering (about 55%) so the element visibly comes to the body.
+      const antEnd = span <= 6 ? 0 : pre * 0.55;
       if (t < antEnd) out = blend(E, A, smooth(t / antEnd));
       else if (t < pre) out = blend(antEnd > 0 ? A : E, L, coil(smooth((t - antEnd) / (pre - antEnd))));
       else out = blend(L, S, snap((t - pre) / strikeFrac));
@@ -99,11 +135,15 @@ export function sampleMove(track: MoveTrack, phase: 'cast' | 'active' | 'recover
     const Sr: Key = { ...S, yaw: 0 };
     const F: Key = { pose: track.follow, rise: r[3], yaw: 0 };
     const G: Key = { pose: GUARD, rise: 0, yaw: 0 };
-    // Hold the contact silhouette for a beat, carry through, then spring home.
-    const holdEnd = Math.min(0.15, Math.max(0.05, 2 / span));
-    const followEnd = holdEnd + (1 - holdEnd) * 0.36;
+    // Hold the contact silhouette for a beat, carry PAST it (the body keeps
+    // travelling after the element leaves), drift into the follow, spring home.
+    const O: Key = { pose: overshootOf(track), rise: r[2] * 0.9 + r[3] * 0.1, yaw: 0 };
+    const holdEnd = Math.min(0.12, Math.max(0.04, 2 / span));
+    const throughEnd = holdEnd + (1 - holdEnd) * 0.16;
+    const followEnd = holdEnd + (1 - holdEnd) * 0.44;
     if (t < holdEnd) out = blend(Sr, Sr, 0);
-    else if (t < followEnd) out = blend(Sr, F, smooth((t - holdEnd) / (followEnd - holdEnd)));
+    else if (t < throughEnd) out = blend(Sr, O, 1 - (1 - (t - holdEnd) / (throughEnd - holdEnd)) ** 2);
+    else if (t < followEnd) out = blend(O, F, smooth((t - throughEnd) / (followEnd - throughEnd)));
     else out = blend(F, G, settle((t - followEnd) / (1 - followEnd)));
   }
   return { pose: withYaw(out.pose, out.yaw), rise: Math.max(0, out.rise) };
@@ -115,13 +155,49 @@ export function attackPoseAt(move: MoveTrack | AbilityPose, phase: 'cast' | 'rec
   return sampleMove(track, phase, tick, start, end, entry).pose;
 }
 
-/** Element-specific whole-body articulation, with zero displacement at contact. */
+/**
+ * Element-specific whole-body articulation over the wind-up, with zero
+ * displacement at contact so the authored strike lands exactly:
+ *
+ *   water  Tai Chi: the torso traces a circle while the weight rocks back,
+ *          then flows forward (the arms ride the circle, not a straight line).
+ *   earth  Hung Gar: the hips sink and square, the spine bows over the root.
+ *   fire   Northern Shaolin: a sharp counter-twist late in the load, then snap.
+ *   air    Baguazhang: the hips keep turning the circle the feet walk.
+ */
 export function martialAccent(pose: Pose, element: ElementId, t: number, hand = 1): Pose {
-  const beat = Math.sin(Math.PI * Math.max(0, Math.min(1, t)));
-  const twist = { fire: 0.22, water: 0.36, earth: 0.12, air: 0.3 }[element] * beat * hand;
+  const x = Math.max(0, Math.min(1, t));
+  const beat = Math.sin(Math.PI * x);
   const result = { ...pose };
-  const spine = pose.spine ?? [0, 0, 0], hips = pose.hips ?? [0, 0, 0];
-  result.spine = [spine[0] + beat * (element === 'fire' ? 0.1 : 0.03), spine[1] + twist, spine[2] + (element === 'water' ? beat * 0.08 : 0)];
-  result.hips = [hips[0] + (element === 'earth' ? beat * 0.09 : 0), hips[1] - twist * 0.45, hips[2]];
+  const spine = pose.spine ?? [0, 0, 0], hips = pose.hips ?? [0, 0, 0], neck = pose.neck ?? [0, 0, 0];
+  switch (element) {
+    case 'water': {
+      // A full circle of the torso, scaled by the beat so it closes at contact.
+      const a = x * Math.PI * 2;
+      result.spine = [spine[0] - 0.12 * beat + Math.sin(a) * 0.07 * beat, spine[1] + hand * 0.38 * beat, spine[2] + Math.cos(a) * 0.12 * beat * hand];
+      result.hips = [hips[0] - 0.06 * beat, hips[1] - hand * 0.2 * beat, hips[2] - Math.cos(a) * 0.05 * beat * hand];
+      result.neck = [neck[0] + 0.06 * beat, neck[1] - hand * 0.18 * beat, neck[2]];
+      break;
+    }
+    case 'earth':
+      result.spine = [spine[0] + 0.16 * beat, spine[1] + hand * 0.12 * beat, spine[2]];
+      result.hips = [hips[0] + 0.14 * beat, hips[1] - hand * 0.06 * beat, hips[2]];
+      result.neck = [neck[0] - 0.12 * beat, neck[1], neck[2]];
+      break;
+    case 'fire': {
+      // Most of the twist arrives late: a whip-crack, not a wind-up.
+      const late = Math.sin(Math.PI * Math.pow(x, 2.2));
+      result.spine = [spine[0] + 0.1 * late, spine[1] + hand * 0.34 * late, spine[2]];
+      result.hips = [hips[0], hips[1] - hand * 0.16 * late, hips[2]];
+      break;
+    }
+    case 'air': {
+      const turn = Math.sin(Math.PI * 2 * x) * 0.5 + beat * 0.5;
+      result.spine = [spine[0] - 0.05 * beat, spine[1] + hand * 0.32 * turn, spine[2] + 0.06 * beat];
+      result.hips = [hips[0], hips[1] - hand * 0.36 * turn, hips[2]];
+      result.neck = [neck[0], neck[1] - hand * 0.25 * turn, neck[2]];
+      break;
+    }
+  }
   return result;
 }

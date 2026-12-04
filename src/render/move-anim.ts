@@ -155,7 +155,10 @@ const ULT_METEOR = T(P(ARMS_OVERHEAD, LEGS_TALL, { spine: [-0.32, 0, 0], neck: [
 /* WATER: circular, continuous. Push-pull, the whip, waves, the sink.   */
 /* ================================================================== */
 
-const PUSH_PULL = T(P(GUARD, LEGS_FRONT, { shoulderL: [-1.4, 0, 0.2], elbowL: [-0.4, 0, 0], shoulderR: [-1.3, 0, -0.2], elbowR: [-0.5, 0, 0] }),
+// Tai Chi ward-off and push: the hands scoop low across the body (drawing the
+// water up off the deck), circle up to the chest as the weight sinks back,
+// then the push rolls forward from the back foot.
+const PUSH_PULL = T(P(ARMS_LOW, LEGS_SINK, { hips: [0.08, 0.3, 0], spine: [0.32, 0.5, 0.14], shoulderR: [-0.7, 0.8, -0.7], elbowR: [-0.9, 0, 0], shoulderL: [-0.35, -0.2, 0.55], elbowL: [-0.6, 0, 0] }),
   P(ARMS_CHAMBER, LEGS_BACK, { spine: [-0.1, 0.25, 0.08] }),
   P(PALM_THRUST, LEGS_FRONT, { spine: [0.3, -0.25, -0.05], shoulderL: [-1.3, 0.2, 0.4], elbowL: [-0.4, 0, 0] }),
   P(PALM_THRUST, LEGS_FRONT, { spine: [0.22, -0.3, -0.08], elbowR: [-0.35, 0, 0], shoulderL: [-0.9, 0.2, 0.5], elbowL: [-0.8, 0, 0] }),
@@ -212,7 +215,9 @@ const ULT_HAIL = T(P(ARMS_OVERHEAD, LEGS_TALL), P(ARMS_WIDE, LEGS_HORSE, { shoul
 /* EARTH: rooted, heavy, square. Horse stance, stomps, slams.           */
 /* ================================================================== */
 
-const HORSE_PUNCH = T(P(GUARD, LEGS_HORSE, ARMS_CHAMBER), P(COIL, LEGS_HORSE, { spine: [0.1, 0.5, 0] }),
+// Hung Gar: knee chambered high, the stomp drops into a deep horse (that stomp
+// is what pulls the disc up out of the deck), then the punch from the root.
+const HORSE_PUNCH = T(P(ARMS_CHAMBER, LEGS_CHAMBER_R, { spine: [-0.08, 0.25, 0], hipR: [1.55, 0, -0.25], kneeR: [-2.1, 0, 0] }), P(COIL, LEGS_STOMP_R, { spine: [0.22, 0.6, 0], hips: [0.12, 0.2, 0] }),
   P(PUNCH, LEGS_HORSE, { spine: [0.18, -0.35, 0] }), P(PUNCH, LEGS_HORSE, { spine: [0.15, -0.3, 0], elbowR: [-0.3, 0, 0] }), { legs: true });
 const DOUBLE_PUNCH = T(P(GUARD, LEGS_HORSE), P(ARMS_CHAMBER, LEGS_HORSE, { spine: [-0.05, 0, 0] }), P(ARMS_DOUBLE_PUNCH, LEGS_HORSE, { spine: [0.22, 0, 0] }),
   P(ARMS_DOUBLE_PUNCH, LEGS_HORSE, { spine: [0.18, 0, 0], elbowL: [-0.3, 0, 0], elbowR: [-0.3, 0, 0] }), { legs: true });
@@ -263,10 +268,13 @@ const ULT_LANDSLIDE = T(P(ARMS_OVERHEAD, LEGS_TALL), P(OVERHEAD_LOAD, LEGS_CHAMB
 /* ================================================================== */
 
 /** One open palm traces a circle and pushes the air out of its centre. */
-const PALM_SWEEP = T(P(GUARD, { spine: [0.05, 0.45, 0], shoulderR: [-1.8, 0.4, -0.9], elbowR: [-0.7, 0, 0] }),
-  P(COIL, { spine: [0, 0.7, 0], shoulderR: [-0.8, 1.0, -1.1], elbowR: [-1.0, 0, 0] }),
+// Baguazhang: a toe-in turning step, the palm riding the circle the feet walk,
+// then the body unwinds and the palm sweeps the air out of the centre.
+const PALM_SWEEP = T(P(GUARD, { hips: [0, 0.45, 0], spine: [0.05, 0.55, 0.08], shoulderR: [-1.8, 0.4, -0.9], elbowR: [-0.7, 0, 0],
+  hipL: [0.5, 0.35, 0.05], kneeL: [-0.7, 0, 0], hipR: [0.2, -0.2, -0.18], kneeR: [-0.5, 0, 0] }),
+  P(COIL, { hips: [0, 0.55, 0], spine: [0, 0.85, 0.1], shoulderR: [-0.8, 1.0, -1.1], elbowR: [-1.0, 0, 0] }),
   P(PUNCH, LEGS_FRONT, { spine: [0.15, -0.55, 0], shoulderR: [-1.5, -0.25, -0.35], elbowR: [-0.12, 0, 0] }),
-  P(PUNCH, LEGS_FRONT, { spine: [0.1, -0.75, 0], shoulderR: [-1.4, -0.6, -0.2], elbowR: [-0.4, 0, 0] }));
+  P(PUNCH, LEGS_FRONT, { spine: [0.1, -0.75, 0], shoulderR: [-1.4, -0.6, -0.2], elbowR: [-0.4, 0, 0] }), { legs: true });
 /** A curling side palm: the gust bends around the body. */
 const HOOK_PALM = T(P(GUARD, { spine: [0.05, 0.5, 0] }), P(SPIN_LOAD, { spine: [0.05, 0.8, 0] }),
   P(PUNCH, { spine: [0.1, -0.85, 0.1], shoulderR: [-1.4, -0.8, -1.0], elbowR: [-0.3, 0, 0] }),

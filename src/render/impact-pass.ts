@@ -30,7 +30,8 @@
  * `enabled = false` on low quality tiers to skip even that.
  *
  * Trigger kinds:
- *   'heavy'    — heavy hit: impact frame (flat flash) + chroma
+ *   'heavy'    — heavy hit: impact frame (flat flash) + chroma, both scaled by the hit
+ *   'mid'      — a solid mid-weight hit: a faint one-frame tint, a little chroma
  *   'ko'       — knockout / ring-out: two-frame inverted silhouette + chroma + lines
  *   'ultimate' — ultimate release: two-frame inverted silhouette + lines + chroma
  *   'cast'     — ultimate windup: speed lines only, held a little longer
@@ -43,12 +44,13 @@ import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { SimEvent, WorldState } from '@/sim/types';
 import { activeAbilityOf, getKit } from '@/data/elements';
 
-export type ImpactKind = 'heavy' | 'ko' | 'ultimate' | 'cast' | 'dash' | 'chroma' | 'finale';
+export type ImpactKind = 'heavy' | 'mid' | 'ko' | 'ultimate' | 'cast' | 'dash' | 'chroma' | 'finale';
 
 const SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uFlash: { value: 0 },
+    uFlashAmt: { value: 1 },
     uFlashMode: { value: 0 },
     uFlashColor: { value: new THREE.Color(1, 1, 1) },
     uLines: { value: 0 },
@@ -66,6 +68,7 @@ const SHADER = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform float uFlash;
+    uniform float uFlashAmt;
     uniform float uFlashMode;
     uniform vec3 uFlashColor;
     uniform float uLines;
@@ -140,7 +143,7 @@ const SHADER = {
           // A hot rim where the silhouette meets the field.
           frame = mix(frame, uFlashColor, step(0.22, lum) * (1.0 - step(0.3, lum)));
         }
-        col = mix(col, frame, uFlash);
+        col = mix(col, frame, uFlash * uFlashAmt);
       }
 
       gl_FragColor = vec4(col, 1.0);
@@ -161,6 +164,10 @@ export class ImpactPass extends Pass {
   private duoHold = 0;
   /** Heavy hits above this normalised weight get an impact frame. */
   heavyWeight = 0.85;
+  /** Hits from here to heavyWeight get the low-intensity 'mid' punctuation. */
+  midWeight = 0.45;
+  /** How strongly the current impact frame shows, 0..1. */
+  private flashAmt = 1;
   /** Last time a hit flashed the screen: at most one hit flash per window keeps busy fights readable. */
   private lastHitFlash = -1e9;
 
@@ -187,8 +194,13 @@ export class ImpactPass extends Pass {
     if (center) (u.uCenter.value as THREE.Vector2).set(center.x, center.y);
     switch (kind) {
       case 'heavy':
-        this.flash(1, 0, color);
-        this.chroma = Math.max(this.chroma, 0.3 + s * 0.3);
+        this.flash(1, 0, color, 0.75 + 0.25 * s);
+        this.chroma = Math.max(this.chroma, 0.3 + s * 0.45);
+        break;
+      case 'mid':
+        // Never interrupts a stronger frame already showing.
+        if (this.flashFrames <= 0) this.flash(1, 0, color, 0.12 + 0.2 * s);
+        this.chroma = Math.max(this.chroma, 0.12 + s * 0.25);
         break;
       case 'ko':
         this.flash(2, 1, color);
@@ -223,9 +235,10 @@ export class ImpactPass extends Pass {
     }
   }
 
-  private flash(frames: number, mode: number, color: number): void {
+  private flash(frames: number, mode: number, color: number, amount = 1): void {
     // An inverted frame outranks a flat one if both land together.
     if (this.flashFrames > 0 && this.flashMode > mode) return;
+    this.flashAmt = this.flashFrames > 0 ? Math.max(this.flashAmt, amount) : amount;
     this.flashFrames = Math.max(this.flashFrames, frames);
     this.flashMode = mode;
     (this.material.uniforms.uFlashColor.value as THREE.Color).setHex(color);
@@ -243,7 +256,11 @@ export class ImpactPass extends Pass {
         case 'hit':
           if (e.weight >= this.heavyWeight && performance.now() - this.lastHitFlash > 900) {
             this.lastHitFlash = performance.now();
-            this.trigger("heavy", e.weight, at(e.pos.x, 1.1, e.pos.z), getKit(e.element).color);
+            // Strength from the damage itself, so a 40-damage heavy outshines a 20.
+            this.trigger('heavy', Math.min(1, e.damage / 40), at(e.pos.x, 1.1, e.pos.z), getKit(e.element).color);
+          } else if (e.weight >= this.midWeight && performance.now() - this.lastHitFlash > 350) {
+            this.lastHitFlash = performance.now();
+            this.trigger('mid', (e.weight - this.midWeight) / (this.heavyWeight - this.midWeight), at(e.pos.x, 1.1, e.pos.z), getKit(e.element).color);
           }
           break;
         case 'ringOut':
@@ -291,6 +308,7 @@ export class ImpactPass extends Pass {
     u.uAspect.value = readBuffer.width / Math.max(1, readBuffer.height);
 
     u.uFlash.value = this.flashFrames > 0 ? 1 : 0;
+    u.uFlashAmt.value = this.flashAmt;
     u.uFlashMode.value = this.flashMode;
     if (this.flashFrames > 0) this.flashFrames--;
 

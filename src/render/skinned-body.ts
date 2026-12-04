@@ -439,7 +439,7 @@ export class SkinnedBody {
   /** Ink lines and other unlit materials, disposed with the body. */
   private readonly unlit: THREE.Material[] = [];
   /** Sockets that sit where the driver's joints sit, in the driver's own frame. */
-  readonly anchors: Record<'neck' | 'spine' | 'handL' | 'handR', THREE.Object3D>;
+  readonly anchors: Record<'neck' | 'spine' | 'handL' | 'handR' | 'footL' | 'footR', THREE.Object3D>;
 
   private readonly scale: number;
   private readonly bones: THREE.Bone[] = [];
@@ -695,6 +695,8 @@ export class SkinnedBody {
       spine: socket('spine_03', new THREE.Vector3(0, hipsRest.y, 0)),
       handL: palm('L'),
       handR: palm('R'),
+      footL: socket(`foot_${side('L')}`, this.restBodyPos[idx(`foot_${side('L')}`)].clone()),
+      footR: socket(`foot_${side('R')}`, this.restBodyPos[idx(`foot_${side('R')}`)].clone()),
     };
 
     // Clips.
