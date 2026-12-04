@@ -1,0 +1,10 @@
+# Only what the server needs goes into the image.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+!server
+server/node_modules
+server/data
+server/*.db*

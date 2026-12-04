@@ -208,7 +208,7 @@ export class Room {
       const lobby = this.onLobby, refuse = this.onRefuse, start = this.onStart;
       const done = () => { this.onLobby = lobby; this.onRefuse = refuse; this.onStart = start; clearTimeout(timer); };
       const timer = setTimeout(() => { done(); reject(new Error('The server did not answer.')); }, 10000);
-      this.onLobby = (s) => { done(); resolve(s); };
+      this.onLobby = (s) => { done(); resolve(s); this.onLobby(s); };
       this.onRefuse = (reason) => { done(); reject(new Error(reason)); };
       // Joining a room whose match we are seated in goes straight back into the match.
       this.onStart = (s, rejoined) => { done(); resolve(this.state); start(s, rejoined); };

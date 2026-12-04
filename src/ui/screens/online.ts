@@ -189,6 +189,8 @@ class Online {
   private requestedMoves: Loadout | undefined;
   private tickTimer = 0;
   private cooldownUntil = 0;
+  /** Our seat and side in the running match. */
+  private seated: { seat: number; mine: 0 | 1 } | null = null;
   private readonly unload = () => this.room.leave();
 
   constructor(private readonly host: OnlineHost, private readonly room: Room, invite?: string) {
@@ -200,8 +202,9 @@ class Online {
       // The usual case: our view is finishing its own full time. Otherwise the match was cut short.
       if (!this.view || this.view.done) return;
       this.view.dispose();
-      toast('The match ended.', 'info', '🏟️');
-      this.back();
+      // A tab left in the background misses its own full time; the server's verdict still counts.
+      if (this.room.lastResult && this.seated) this.finished(this.seated.seat, this.seated.mine);
+      else { toast('The match ended.', 'info', '🏟️'); this.back(); }
     };
     room.onClose = (reason, retry) => this.lost(reason, retry);
     room.onDesync = (tick) => {
@@ -425,6 +428,7 @@ class Online {
     const { match, teams } = buildOnlineMatch(start);
     const seat = room.seat;
     const mine = (start.seats[seat]?.team ?? (seat >= 3 ? 1 : 0)) as 0 | 1;
+    this.seated = { seat, mine };
     this.view?.dispose();
     this.screen = 'match';
     room.lastResult = null;

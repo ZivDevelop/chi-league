@@ -29,8 +29,9 @@ export const sanitizeCommand = (raw: unknown): Checked<InputCommand> => {
   if (!Number.isInteger(r.buttons) || (r.buttons as number) < 0 || (r.buttons as number) > 0x7fffffff) return { ok: false, why: 'bad buttons' };
   if (Math.abs(r.aimYaw) > MAX_YAW) return { ok: false, why: 'aim out of range' };
   if (Math.abs(r.moveX) > 1e3 || Math.abs(r.moveZ) > 1e3) return { ok: false, why: 'move out of range' };
-  let moveX = Math.max(-1, Math.min(1, r.moveX));
-  let moveZ = Math.max(-1, Math.min(1, r.moveZ));
+  // Scale an oversized stick back to full length, keeping its direction.
+  let moveX = r.moveX;
+  let moveZ = r.moveZ;
   const len = Math.hypot(moveX, moveZ);
   if (len > 1) { moveX /= len; moveZ /= len; }
   const cmd: InputCommand = { moveX, moveZ, aimYaw: r.aimYaw, buttons: (r.buttons as number) & BUTTON_MASK };

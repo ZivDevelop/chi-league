@@ -20,6 +20,8 @@ export const CONFIG = {
   leaverCooldownMinutes: num('LEAVER_COOLDOWN_MINUTES', 5),
   /** Seconds of idle input (while alive and the round is live) before a seat counts as AFK. */
   afkSeconds: num('AFK_SECONDS', 40),
+  /** New accounts allowed per address per hour. */
+  signupsPerHour: num('SIGNUPS_PER_HOUR', 5),
   /** Trust X-Forwarded-For / Fly-Client-IP for rate limits (true behind Fly's proxy). */
   trustProxy: process.env.TRUST_PROXY === '1' || !!process.env.FLY_APP_NAME,
 } as const;

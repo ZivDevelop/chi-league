@@ -44,7 +44,7 @@ export class Auth {
   /** Per IP: login attempts, and sign-ups. Per name: failed logins (stops a spread-out guess at one account). */
   private readonly loginIp = new WindowLimiter(20, 10 * 60_000);
   private readonly loginName = new WindowLimiter(10, 10 * 60_000);
-  private readonly signupIp = new WindowLimiter(5, 60 * 60_000);
+  private readonly signupIp = new WindowLimiter(CONFIG.signupsPerHour, 60 * 60_000);
 
   constructor(private readonly store: Store) {}
 
