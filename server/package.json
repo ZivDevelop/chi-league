@@ -1,0 +1,26 @@
+{
+  "name": "chi-league-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Authoritative game server for Chi League: matches, accounts and the ranked ladder.",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "season:new": "tsx src/season-cli.ts",
+    "test": "tsx tests/auth-check.ts && tsx tests/rating-check.ts && tsx tests/validate-check.ts && tsx tests/forge-check.ts",
+    "test:load": "tsx tests/load-check.ts"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.4.1",
+    "tsx": "^4.19.2",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.1",
+    "typescript": "^5.7.2"
+  }
+}

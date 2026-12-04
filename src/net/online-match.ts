@@ -8,7 +8,7 @@ import { LeagueMatch } from '@/league/match';
 import type { Bender, Team } from '@/league/types';
 import { createRng } from '@/sim/rng';
 import type { WorldState } from '@/sim/types';
-import type { MatchStart } from './room';
+import type { MatchStart } from './protocol';
 
 /** Every online bender is rated the same: the fight is between the players, not the dice. */
 const LEVEL = 64;
