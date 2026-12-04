@@ -1882,7 +1882,7 @@ export class App {
       match, mode, mine, teams, bench, speed: this.settings.speed, tier: c.tier,
       preview: this.settings.skipIntros ? undefined : buildPreview({ c, fixture: f, mine }),
       showControls: firstPlay,
-      locks: { timeout: !this.unlocked('tactics'), sub: !this.unlocked('transfers'), calls: !this.unlocked('moves'), duelPick: !this.unlocked('drama') },
+      locks: { timeout: !this.unlocked('tactics'), sub: !this.unlocked('transfers'), calls: !this.unlocked('moves') },
       onFinish: () => {
         this.inMatch = false;
         if (firstPlay) c.flags.controlsShown = true;

@@ -11,10 +11,10 @@
  * with extra steps" into the whole game: every shove costs the victim ground
  * they will not get back this round.
  */
-import { ARENA, DUEL_RING, MATCH } from '@/data/arena';
+import { ARENA, DUEL_RING, FIGHTER, MATCH } from '@/data/arena';
+import { heal } from './combat';
 import { resetForRound } from './fighter';
 import { ringOut } from './rounds';
-import { random } from './rng';
 import { rollModifier, setUpVenue, tractionFor, updateModifier } from './modifiers';
 import { BUTTON, type InputCommand } from '@/input/command';
 import { consume, requested } from './input-buffer';
@@ -39,10 +39,37 @@ export const zoneLine = (k: number, x: number): number => {
 };
 
 export const LEAGUE_MATCH = {
-  /** Best of five. */
-  roundsToWin: 3,
-  roundSeconds: 45,
+  /** First to four: up to seven rounds. */
+  roundsToWin: 4,
+  roundSeconds: 60,
 } as const;
+
+/**
+ * CLUTCH. When both sides are down to one standing bender the round becomes a
+ * one-on-one: the deck turns into a ring centred on the middle that closes in
+ * over `shrinkSeconds`, the zones stop mattering, both survivors are patched
+ * up to at least `healTo` of their health and keep their whole kit. First
+ * knockout or ring-out takes the round.
+ */
+export const CLUTCH = {
+  shrinkSeconds: 20,
+  /** Where the ring stops closing. Tight enough that someone has to give. */
+  endRadius: 4.5,
+  /** Never starts tighter than the old duel platform. */
+  minRadius: DUEL_RING.radius,
+  healTo: 0.5,
+  /** The clock is topped up so the ring can finish closing. */
+  minClockSeconds: 26,
+} as const;
+
+/** The clutch ring's radius right now, or 0 when there is no ring. */
+export const clutchRadius = (world: WorldState): number => {
+  const c = world.round.clutchRing;
+  if (!c) return 0;
+  const u = Math.min(1, Math.max(0, (world.tick - c.start) / ticks(CLUTCH.shrinkSeconds)));
+  const s = u * u * (3 - 2 * u);
+  return c.from + (CLUTCH.endRadius - c.from) * s;
+};
 
 /**
  * SUDDEN DEATH. A round that runs out of clock with the sides level on
@@ -55,7 +82,7 @@ export const OVERTIME = { enabled: true, seconds: 20, territoryGap: 1 };
 
 /** Is the round close enough at the bell to go to sudden death? */
 export const closeAtBell = (world: WorldState): boolean => {
-  if (!OVERTIME.enabled || world.round.ring) return false;
+  if (!OVERTIME.enabled || world.round.clutchRing) return false;
   if (standing(world, 0) !== standing(world, 1)) return false;
   return Math.abs(territory(world, 0) - territory(world, 1)) <= OVERTIME.territoryGap;
 };
@@ -111,7 +138,7 @@ const CLUTCH_SECONDS: Record<string, number> = { earth: 1.0, fire: 1.35, air: 1.
  * in the beat between leaving the deck and the splash.
  */
 export const tryClutch = (world: WorldState, f: Fighter, cmd: InputCommand): void => {
-  if (!f.falling || world.round.ring || f.clutch || f.clutchUsed || f.state === 'down' || f.y <= SPLASH_DEPTH) return;
+  if (!f.falling || world.round.clutchRing || f.clutch || f.clutchUsed || f.state === 'down' || f.y <= SPLASH_DEPTH) return;
   if (!requested(f, cmd, BUTTON.dodge)) return;
   consume(f, BUTTON.dodge);
   const end = Math.sign(f.pos.z) || sideOf(f);
@@ -203,8 +230,8 @@ export const enforceZones = (world: WorldState): void => {
       // The pool behind zone three is final: no air-dash rescue, and the splash
       // comes as soon as they are clearly below the deck.
       f.airDashAvailable = false;
-      if (world.round.ring) {
-        // Off the duel platform: carried outward from its centre, never back on.
+      if (world.round.clutchRing) {
+        // Off the clutch ring: carried outward from its centre, never back on.
         const d = Math.hypot(f.pos.x, f.pos.z) || 1;
         const nx = f.pos.x / d; const nz = f.pos.z / d;
         const out = f.vel.x * nx + f.vel.z * nz;
@@ -216,8 +243,8 @@ export const enforceZones = (world: WorldState): void => {
       if (f.y <= SPLASH_DEPTH) ringOut(world, f.id);
       continue;
     }
-    // The decider has no zones: the whole platform is open ground.
-    if (world.round.ring) continue;
+    // The clutch has no zones: the whole ring is open ground.
+    if (world.round.clutchRing) continue;
     if (f.zone === undefined || f.state === 'down' || f.falling) continue;
     const side = sideOf(f);
     const front = zoneLine(f.zone - 1, f.pos.x) + f.radius;
@@ -237,14 +264,17 @@ export const enforceZones = (world: WorldState): void => {
   }
 };
 
-/** Is this fighter past the edge of the raised duel platform? */
-export const offRing = (world: WorldState, f: Fighter): boolean =>
-  !!world.round.ring && Math.hypot(f.pos.x, f.pos.z) > DUEL_RING.radius;
+/** Is this fighter past the edge of the clutch ring? */
+export const offRing = (world: WorldState, f: Fighter): boolean => {
+  const r = clutchRadius(world);
+  return r > 0 && Math.hypot(f.pos.x, f.pos.z) > r;
+};
 
-/** Between rounds the platform edge is just impassable. */
-export const clampToRing = (f: Fighter): void => {
+/** Outside a live round the ring's edge is just impassable. */
+export const clampToRing = (f: Fighter, radius: number): void => {
+  if (radius <= 0) return;
   const d = Math.hypot(f.pos.x, f.pos.z);
-  const limit = DUEL_RING.radius - f.radius;
+  const limit = radius - f.radius;
   if (d <= limit) return;
   f.pos.x *= limit / d;
   f.pos.z *= limit / d;
@@ -253,7 +283,7 @@ export const clampToRing = (f: Fighter): void => {
 export const teamOf = (world: WorldState, team: number): Fighter[] =>
   world.fighters.filter((f) => (f.team ?? 0) === team);
 
-const standing = (world: WorldState, team: number): number =>
+export const standing = (world: WorldState, team: number): number =>
   teamOf(world, team).filter((f) => f.state !== 'down').length;
 
 /**
@@ -275,7 +305,7 @@ export const updateLeagueRound = (world: WorldState): void => {
     case 'intro':
       if (world.tick >= r.phaseUntil) {
         r.phase = 'fight';
-        world.events.push({ type: 'roundStart', number: r.number, clash: r.clash ?? null, duel: !!(r.clash || r.duel) });
+        world.events.push({ type: 'roundStart', number: r.number });
       }
       return;
 
@@ -286,6 +316,7 @@ export const updateLeagueRound = (world: WorldState): void => {
         endRound(world, a === 0 && b === 0 ? null : a === 0 ? 1 : 0);
         return;
       }
+      if (a === 1 && b === 1 && !r.clutchRing) startClutch(world);
       updateModifier(world);
       if (r.overtime) {
         // Sudden death: the first side to take ground takes the round.
@@ -296,7 +327,7 @@ export const updateLeagueRound = (world: WorldState): void => {
       }
       r.clock -= 1;
       if (r.clock <= 0) {
-        if (!r.overtime && closeAtBell(world)) {
+        if (!r.overtime && !r.clutchRing && closeAtBell(world)) {
           r.overtime = [territory(world, 0), territory(world, 1)];
           r.clock = ticks(OVERTIME.seconds);
           world.events.push({ type: 'overtime' });
@@ -331,9 +362,9 @@ export const decideOnTime = (world: WorldState): number | null => {
   const ha = health(world, 0);
   const hb = health(world, 1);
   if (Math.abs(ha - hb) >= 0.5) return ha > hb ? 0 : 1;
-  // The decider cannot be drawn: on the platform, whoever holds the middle wins.
-  if (world.round.ring) {
-    const reach = (t: number) => Math.min(...teamOf(world, t).filter((f) => !f.benched).map((f) => Math.hypot(f.pos.x, f.pos.z)));
+  // A clutch cannot be drawn: whoever holds the middle of the ring wins.
+  if (world.round.clutchRing) {
+    const reach = (t: number) => Math.min(...teamOf(world, t).filter((f) => !f.benched && f.state !== 'down').map((f) => Math.hypot(f.pos.x, f.pos.z)));
     return reach(0) <= reach(1) ? 0 : 1;
   }
   return null;
@@ -348,12 +379,16 @@ const endRound = (world: WorldState, winner: number | null): void => {
   if (winner !== null) {
     r.teamWins![winner] += 1;
     for (const f of teamOf(world, winner)) f.roundWins += 1;
+    // The bender who won the one-on-one gets the credit (ranked pays a bonus for it).
+    if (r.clutchRing) for (const id of r.clutchRing.fighters) if ((world.fighters[id].team ?? 0) === winner) world.fighters[id].clutchWins += 1;
     if (r.teamWins![winner] >= LEAGUE_MATCH.roundsToWin) r.matchWinner = winner;
-  } else if (r.number >= 7) {
-    // Draws cannot drag a match on forever: after seven rounds, health decides.
+  } else if (r.number >= LEAGUE_MATCH.roundsToWin * 2 + 1) {
+    // Draws cannot drag a match on forever: two rounds past the longest series,
+    // the side ahead on rounds takes it, and health splits a level score.
+    const [wa, wb] = r.teamWins!;
     const ha = health(world, 0);
     const hb = health(world, 1);
-    r.matchWinner = ha >= hb ? 0 : 1;
+    r.matchWinner = wa !== wb ? (wa > wb ? 0 : 1) : ha >= hb ? 0 : 1;
   }
   world.events.push({ type: 'roundEnd', winner });
 };
@@ -370,10 +405,7 @@ const startNextRound = (world: WorldState): void => {
   world.hazards.length = 0;
   world.hitstop = 0;
   world.fighters.forEach((f) => { f.benched = false; resetForRound(f, world.tick); });
-  r.clash = null;
-  r.duel = false;
-  r.ring = false;
-  if (r.teamWins![0] === LEAGUE_MATCH.roundsToWin - 1 && r.teamWins![1] === LEAGUE_MATCH.roundsToWin - 1) setUpDecider(world);
+  r.clutchRing = null;
   rollModifier(world);
   setUpVenue(world);
   for (const f of world.fighters) f.traction = tractionFor(world);
@@ -381,47 +413,23 @@ const startNextRound = (world: WorldState): void => {
 };
 
 /**
- * Two rounds each: the decider is always a one-on-one on the raised duel platform,
- * while everyone else watches from the bench.
- *
- * A coach may send a bender of their choosing (round.deciderPick). The other
- * side answers with a bender of the same element when it has one, which makes
- * it an Element Clash, and with its hardest hitter otherwise. With no pick it
- * draws an element BOTH teams have on the deck and those two settle it; in the
- * rare case the lineups share no element, each side sends its hardest hitter.
+ * Both sides are down to one: the round becomes the clutch. Waits a tick if
+ * either survivor is mid-fall (the drop settles it first).
  */
-const setUpDecider = (world: WorldState): void => {
+const startClutch = (world: WorldState): void => {
   const r = world.round;
-  const hardest = (t: number) => teamOf(world, t).reduce((a, b) => ((b.powerScale ?? 1) > (a.powerScale ?? 1) ? b : a));
-  const chosen = (t: number): Fighter | undefined => {
-    const id = r.deciderPick?.[t];
-    const f = id === null || id === undefined ? undefined : world.fighters[id];
-    return f && (f.team ?? 0) === t ? f : undefined;
-  };
-  let duelists: Fighter[];
-  const lead = chosen(0) ?? chosen(1);
-  if (lead) {
-    duelists = [0, 1].map((t) => chosen(t) ?? teamOf(world, t).find((f) => f.element === lead.element) ?? hardest(t));
-  } else {
-    const has = (t: number) => new Set(teamOf(world, t).map((f) => f.element));
-    const theirs = has(1);
-    const shared = [...has(0)].filter((e) => theirs.has(e)).sort();
-    if (shared.length) {
-      const pick = shared[Math.floor(random(world.rng) * shared.length)];
-      duelists = [0, 1].map((t) => teamOf(world, t).find((f) => f.element === pick)!);
-    } else {
-      duelists = [0, 1].map(hardest);
-    }
+  const pair = [0, 1].map((t) => teamOf(world, t).find((f) => f.state !== 'down' && !f.benched));
+  if (!pair[0] || !pair[1] || pair[0].falling || pair[1].falling || pair[0].clutch || pair[1].clutch) return;
+  const out = Math.max(...pair.map((f) => Math.hypot(f!.pos.x, f!.pos.z)));
+  const from = Math.min(Math.hypot(ARENA.halfWidth, ARENA.halfLength), Math.max(CLUTCH.minRadius, out + 2));
+  r.clutchRing = { start: world.tick, from, fighters: pair.map((f) => f!.id) };
+  r.overtime = null;
+  r.clock = Math.max(r.clock, ticks(CLUTCH.minClockSeconds));
+  for (const f of pair as Fighter[]) {
+    const floor = FIGHTER.maxHp * CLUTCH.healTo;
+    if (f.hp < floor) heal(world, f, floor - f.hp);
+    // No edge save in the clutch: the ring is the whole game.
+    f.clutchUsed = true;
   }
-  r.clash = duelists[0].element === duelists[1].element ? duelists[0].element : null;
-  r.duel = !r.clash;
-  r.ring = true;
-  for (const f of world.fighters) {
-    if (duelists.includes(f)) { f.pos.x = 0; f.previousPos = { ...f.pos }; f.clutchUsed = true; continue; }
-    f.benched = true;
-    f.state = 'down';
-    f.hp = 0;
-    // Off the deck, out past the rope rails: the view hides them.
-    f.pos.x = (ARENA.halfWidth + 6) * Math.sign(f.spawnX || 1);
-  }
+  world.events.push({ type: 'clutchStart', fighters: r.clutchRing.fighters, radius: from });
 };

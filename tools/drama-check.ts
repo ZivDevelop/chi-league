@@ -38,13 +38,14 @@ for (let m = 0; m < MATCHES; m++) {
     const r = w.round;
     if (r.phase === 'fight') {
       const up = [0, 1].map((tm) => teamOf(w, tm).filter((f) => !f.benched && f.state !== 'down').length);
-      if (!r.ring && up[0] === 1 && up[1] === 1) wasOneVOne = true;
+      if (up[0] === 1 && up[1] === 1) wasOneVOne = true;
       if (up[0] < up[1]) trailed[0] = true; if (up[1] < up[0]) trailed[1] = true;
       const lead = Math.sign((up[0] - up[1]) || (territory(w, 0) - territory(w, 1)));
       if (lead !== 0 && lead !== prevLead) { lastSwing = r.overtime ? 1 : r.clock; prevLead = lead; }
     }
     for (const e of w.events) {
-      if (e.type === 'roundStart') { start = w.tick; wasOneVOne = false; trailed = [false, false]; lastSwing = 0; prevLead = 0; ot = false; if (e.duel) decider++; }
+      if (e.type === 'roundStart') { start = w.tick; wasOneVOne = false; trailed = [false, false]; lastSwing = 0; prevLead = 0; ot = false; }
+      if (e.type === 'clutchStart') decider++;
       if (e.type === 'overtime') { overtimes++; ot = true; }
       if (e.type === 'backInIt') { backIns++; backThisRound = w.fighters[e.fighter].team ?? 0; }
       if (e.type === 'roundEnd') {
@@ -56,7 +57,7 @@ for (let m = 0; m < MATCHES; m++) {
         if (e.winner === null) draws++;
         else { marginSum += up[e.winner] - up[1 - e.winner]; if (trailed[e.winner]) comeback++; }
         if (up[0] === 0 || up[1] === 0) wipes++; else onTime++;
-        const mk = w.round.ring ? '(decider)' : w.round.modifier ?? '(none)';
+        const mk = w.round.clutchRing ? '(clutch)' : w.round.modifier ?? '(none)';
         const mo = (mods[mk] ??= { n: 0, len: 0, wipes: 0 });
         mo.n++; mo.len += (w.tick - start) / TICK_RATE; if (up[0] === 0 || up[1] === 0) mo.wipes++;
         if (ot && w.round.clock > 0) otDecided++;
@@ -77,7 +78,7 @@ for (let m = 0; m < MATCHES; m++) {
 }
 const pct = (n: number, d = rounds) => `${n} (${(100 * n / d).toFixed(0)}%)`;
 console.log(`${MATCHES} matches, ${rounds} rounds, avg round ${(lenSum / rounds).toFixed(1)}s`);
-console.log('score lines', scores, `deciders ${decider}`, `comebacks from 2 down ${matchComebacks}`);
+console.log('score lines', scores, `clutches ${decider}`, `comebacks from 2 down ${matchComebacks}`);
 console.log(`wipes ${pct(wipes)}  on time ${pct(onTime)}  draws ${pct(draws)}  avg survivor margin ${(marginSum / Math.max(1, rounds - draws)).toFixed(2)}`);
 console.log(`1v1 ${pct(oneVone)}  swing in last 10s/OT ${pct(late)}  won from behind ${pct(comeback)}  last-stand wins ${stands}`);
 console.log(`overtimes ${pct(overtimes)} (settled by a push/KO ${otDecided})`);

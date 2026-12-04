@@ -12,6 +12,8 @@
  *   - Every matchup must land in a 45-55% win band at the Adept tier.
  */
 
+import type { MarkSpec } from './combos';
+
 export type ElementId = 'fire' | 'water' | 'earth' | 'air';
 
 export type AbilitySlot = 'primary' | 'secondary' | 'utility' | 'ultimate';
@@ -56,6 +58,11 @@ export interface StatusSpec {
    * with Fire costs more than the hit you can see.
    */
   burnSeconds?: number;
+  /**
+   * Leaves a team-combo mark on the victim (see data/combos.ts). The marker may
+   * then CALL the combo so a teammate's hit pays off.
+   */
+  mark?: MarkSpec;
 }
 
 /** Ember's burn: damage over time applied by anything with `burnSeconds`. */
@@ -877,6 +884,28 @@ const WATER: ElementKit = kit({
       status: { frost: true, slow: 0.8, slowSeconds: 1.4 },
       blurb: 'Freezing spray in every direction. Instant, and it stacks frost.',
       hitstop: 0.0333333333,
+    },
+    {
+      // THE SETUP. A line of ice runs along the deck and freezes the first foe it
+      // reaches solid, for as long as you hold it: you shuffle at a quarter speed
+      // and cannot bend, and a hard hit on you breaks the ice. Barely any damage —
+      // it exists so a teammate can call the shot. Press Call Combo once it lands.
+      id: 'frost_line',
+      name: 'Frost Line',
+      slot: 'utility',
+      combat: HEAVY,
+      kind: 'projectile',
+      chiCost: 24,
+      castTime: 0.32,
+      recovery: 0.4,
+      cooldown: 8,
+      damage: 4,
+      poiseDamage: 6,
+      knockback: 0,
+      projectile: { speed: 22, radius: 0.7, lifetime: 1.15, height: 0.3, body: 'crescent' },
+      status: { mark: { kind: 'frozen', seconds: 2.2, lock: true, hold: true } },
+      blurb: 'A line of ice along the deck freezes the first foe it reaches. Hold it, call it, let a teammate cash it in.',
+      hitstop: 0.0333333333,
     }],
     ultimate: [{
       id: 'tidal_coil',
@@ -1105,7 +1134,7 @@ const EARTH: ElementKit = kit({
       knockback: 0,
       radius: 9,
       pull: 10,
-      status: { rootSeconds: 0.7 },
+      status: { rootSeconds: 0.7, mark: { kind: 'pinned', seconds: 1.4, lock: true } },
       blurb: 'The ground grabs them and holds. Everything slow you own now lands.',
       hitstop: 0.0333333333,
     }],
@@ -1353,7 +1382,7 @@ const AIR: ElementKit = kit({
       poiseDamage: 16,
       knockback: 4,
       radius: 5.0,
-      status: { knockup: 10.5 },
+      status: { knockup: 10.5, mark: { kind: 'airborne', seconds: 1.3, lock: true } },
       blurb: 'Throws them straight up. They land where you decide, not where they want.',
       hitstop: 0.0333333333,
     }],
@@ -1479,7 +1508,7 @@ const ARENA_VARIANTS: [ElementId, AbilitySlot, AbilityDef][] = [
   ['earth', 'utility', {
     ...kitAbility('earth', 'rock_throw'), id: 'tremor_line', name: 'Tremor Line', slot: 'utility', combat: HEAVY,
     chiCost: 20, castTime: 0.3, recovery: 0.42, cooldown: 4.5, damage: 8, poiseDamage: 14, knockback: 5,
-    onImpact: undefined, status: { knockup: 5.5 },
+    onImpact: undefined, status: { knockup: 5.5, mark: { kind: 'airborne', seconds: 1.1 } },
     // Rolls along the floor: low enough that a jump clears it.
     projectile: { speed: 24, radius: 0.5, lifetime: 1.7, height: 0.35, body: 'boulder' },
     blurb: 'A ridge of stone that rolls along the deck and pops them up. Jump it or eat it.',
@@ -1489,6 +1518,28 @@ const ARENA_VARIANTS: [ElementId, AbilitySlot, AbilityDef][] = [
     chiCost: 5, castTime: 0.06, recovery: 0.17, damage: 7.5, poiseDamage: 5, knockback: 8.4,
     projectile: { ...kitAbility('air', 'air_blast').projectile!, speed: 48, radius: 0.22, growth: 0.3, body: 'dart' },
     blurb: 'Tiny, fast and endless. Death by a thousand gusts.',
+  }],
+  // ---- team-combo setups: light on damage, built to be called.
+  ['fire', 'utility', {
+    ...kitAbility('fire', 'fire_lance'), id: 'searing_brand', name: 'Searing Brand', slot: 'utility', combat: HEAVY,
+    chiCost: 16, castTime: 0.24, recovery: 0.36, cooldown: 5, damage: 6, poiseDamage: 8, knockback: 3,
+    status: { burnSeconds: 2.5, mark: { kind: 'scorched', seconds: 3.5 } },
+    projectile: { speed: 34, radius: 0.36, lifetime: 1.4, height: 1.05, body: 'plasma' },
+    blurb: 'A brand of fire that sticks. Call it and a Gale turns it into Wildfire.',
+  }],
+  ['air', 'utility', {
+    ...kitAbility('air', 'air_blast'), id: 'sky_hook', name: 'Sky Hook', slot: 'utility', combat: HEAVY,
+    chiCost: 18, castTime: 0.26, recovery: 0.38, cooldown: 6, damage: 4, poiseDamage: 10, knockback: 2,
+    status: { knockup: 9.5, mark: { kind: 'airborne', seconds: 1.3, lock: true } },
+    projectile: { ...kitAbility('air', 'air_blast').projectile!, speed: 34, radius: 0.55, lifetime: 1.2, height: 0.4, growth: 0 },
+    blurb: 'A hook of wind under their feet hangs them in the air. Call it: Sky Strike.',
+  }],
+  ['earth', 'utility', {
+    ...kitAbility('earth', 'rock_throw'), id: 'stone_shackle', name: 'Stone Shackle', slot: 'utility', combat: HEAVY,
+    chiCost: 20, castTime: 0.3, recovery: 0.4, cooldown: 7, damage: 5, poiseDamage: 8, knockback: 0, onImpact: undefined,
+    status: { rootSeconds: 1.4, mark: { kind: 'pinned', seconds: 1.4, lock: true } },
+    projectile: { speed: 26, radius: 0.55, lifetime: 1.5, height: 0.3, body: 'boulder' },
+    blurb: 'Stone cuffs snap shut round their ankles from range. Call it, and a heavy hit Crushes.',
   }],
   ['water', 'ultimate', {
     ...kitAbility('water', 'tidal_coil'), id: 'tsunami_wall', name: 'Tsunami Wall', kind: 'projectile',
@@ -1882,25 +1933,25 @@ export const ARENA_POOL: Record<ElementId, Record<AbilitySlot, string[]>> = {
   fire: {
     primary: ['fire_bolt', 'fire_lance'],
     secondary: ['cinder_fall', 'comet_kick', 'flame_jet'],
-    utility: ['flare_volley'],
+    utility: ['flare_volley', 'searing_brand'],
     ultimate: ['lightning', 'dragon_breath', 'phoenix_volley', 'solar_ram'],
   },
   water: {
     primary: ['tide_bolt', 'water_whip'],
     secondary: ['ice_shard', 'hail_burst', 'riptide'],
-    utility: ['geyser_shot', 'healing_flow'],
+    utility: ['geyser_shot', 'healing_flow', 'frost_line'],
     ultimate: ['tidal_coil', 'tsunami_wall', 'glacier_spear', 'triple_tide'],
   },
   earth: {
     primary: ['stone_disc', 'rock_throw'],
     secondary: ['disc_barrage', 'earth_wall'],
-    utility: ['stone_grasp', 'tremor_line'],
+    utility: ['stone_grasp', 'tremor_line', 'stone_shackle'],
     ultimate: ['colossus_fall', 'quake_column', 'avalanche', 'mountain_ram'],
   },
   air: {
     primary: ['air_blast', 'wind_darts'],
     secondary: ['tempest', 'air_shield'],
-    utility: ['gale_lance'],
+    utility: ['gale_lance', 'sky_hook'],
     ultimate: ['razor_gale', 'vacuum_vortex', 'cyclone_cannon', 'sky_splitter'],
   },
 };

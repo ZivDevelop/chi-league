@@ -198,6 +198,8 @@ export interface MatchLine {
   rating: number; mvp: boolean;
   /** Rounds won alone on a Last Stand, and how many of those were 1 vs 3. Missing on older lines. */
   stands?: number; armies?: number;
+  /** Clutch one-on-ones won, and called combos cashed in. Missing on older lines. */
+  clutchWins?: number; combos?: number;
 }
 
 export interface LastMatch { opponent: string; won: boolean; mine: number; theirs: number; mvp?: string; season: number; week: number }

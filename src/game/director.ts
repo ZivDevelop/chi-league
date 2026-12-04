@@ -10,7 +10,7 @@ import { ARENA } from '@/data/arena';
 import type { WorldState as World } from '@/sim/types';
 
 type Ambient = 'wide' | 'sky' | 'track' | 'shoulder' | 'low' | 'crane' | 'endline';
-type Cutaway = 'impact' | 'ultimate' | 'ringOut' | 'intro' | 'roundEnd' | 'final' | 'clutch';
+type Cutaway = 'impact' | 'ultimate' | 'ringOut' | 'intro' | 'roundEnd' | 'clutch';
 type ShotKind = Ambient | Cutaway;
 
 interface Shot {
@@ -38,9 +38,9 @@ export interface Framing {
 
 const LABEL: Record<ShotKind, string> = {
   wide: 'Broadcast', sky: 'Sky Cam', track: 'Tracking', shoulder: 'Shoulder Cam', low: 'Hero Cam', crane: 'Crane', endline: 'End Line',
-  impact: 'Replay Angle', ultimate: 'Ultimate Cam', ringOut: 'Splash Cam', intro: 'Arena Sweep', roundEnd: 'Round Recap', final: 'Final Round', clutch: 'Hero Cam',
+  impact: 'Replay Angle', ultimate: 'Ultimate Cam', ringOut: 'Splash Cam', intro: 'Arena Sweep', roundEnd: 'Round Recap', clutch: 'Hero Cam',
 };
-const PRIORITY: Record<Cutaway, number> = { impact: 1, ultimate: 2, ringOut: 3, intro: 4, roundEnd: 4, final: 5, clutch: 6 };
+const PRIORITY: Record<Cutaway, number> = { impact: 1, ultimate: 2, ringOut: 3, intro: 4, roundEnd: 4, clutch: 6 };
 /** Never cut more often than this, so the edit reads instead of strobing. */
 const MIN_SHOT = 0.9;
 const CUTAWAY_COOLDOWN = 2.6;
@@ -79,7 +79,7 @@ export class Director {
     const len = { impact: 1.5, ultimate: 3, ringOut: 3, intro: 3.2, roundEnd: 4.5, final: 4.6, clutch: 5.5 }[kind];
     this.lastCutaway = elapsed;
     this.shot = this.make(kind, subject, other, elapsed, len, p);
-    this.snap = kind !== 'intro' && kind !== 'final';
+    this.snap = kind !== 'intro';
   }
 
   /** Called every rendered frame; returns where the camera should be. */
@@ -199,17 +199,6 @@ export class Director {
         fov = 46; stiff = 3;
         break;
       }
-      case 'final': {
-        // The decider's walk-on: a low, slow orbit around the two duelists as the ring rises.
-        const ox = other?.pos.x ?? 0; const oz = other?.pos.z ?? 0;
-        const mx = (sx + ox) / 2; const mz = (sz + oz) / 2;
-        const a = s.base + t * 0.5 * s.side;
-        const r = (8 + Math.hypot(ox - sx, oz - sz) * 0.45) * pull + (1 - u) * 6;
-        P.set(mx + Math.cos(a) * r, 1.4 + (1 - u) * 5, mz + Math.sin(a) * r);
-        L.set(mx, 1.3, mz);
-        fov = 44 - u * 6; stiff = 2.4; lookStiff = 4;
-        break;
-      }
       case 'clutch': {
         // The one who won it alone: start at their boots looking up, then
         // a slow orbit that climbs out to show the empty deck around them.
@@ -253,7 +242,7 @@ export class Director {
   }
 
   private isCutaway(k: ShotKind): boolean {
-    return k === 'impact' || k === 'ultimate' || k === 'ringOut' || k === 'intro' || k === 'roundEnd' || k === 'final' || k === 'clutch';
+    return k === 'impact' || k === 'ultimate' || k === 'ringOut' || k === 'intro' || k === 'roundEnd' || k === 'clutch';
   }
 
   /** A shot about one fighter stops making sense once they are out. */

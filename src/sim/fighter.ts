@@ -75,6 +75,11 @@ export const createFighter = (
     moveScaleUntil: 0,
     prevButtons: 0,
     roundWins: 0,
+    marks: [],
+    lockImmuneUntil: 0,
+    callReadyAt: 0,
+    holdTarget: -1,
+    clutchWins: 0,
     damageDealt: 0,
     damageTaken: 0,
   };
@@ -151,6 +156,10 @@ export const resetForRound = (f: Fighter, tick: number): void => {
   f.moveScale = 1;
   f.moveScaleUntil = tick;
   f.prevButtons = 0;
+  f.marks = [];
+  f.lockImmuneUntil = tick;
+  f.callReadyAt = tick;
+  f.holdTarget = -1;
 };
 
 export const isActionable = (f: Fighter): boolean => f.state === 'idle';

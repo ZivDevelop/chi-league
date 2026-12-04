@@ -288,15 +288,11 @@ export class Commentary {
 
   // ------------------------------------------------------------ the rounds --
 
-  roundStart(n: number, wins: number[], toWin: number, clash?: string | null, duel?: boolean): void {
+  roundStart(n: number, wins: number[], toWin: number): void {
     this.lowCalled.clear();
     this.fell.clear();
     this.combo.clear();
     this.ultAt.clear();
-    if (clash || duel) {
-      announcer.say(clash ? ['clash', `el_${clash}`, 'ready', 'bend'] : ['r5', this.draw('ready'), this.draw('go')], { pri: 3 });
-      return;
-    }
     const call: Clip[] = [`r${Math.min(5, n)}`];
     if (wins.some((w) => w === toWin - 1)) call.push(this.draw('match_point'));
     // Down two and back within one: say it.

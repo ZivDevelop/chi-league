@@ -1,4 +1,7 @@
-import { ARENA, DUEL_RING, FIGHTER, distanceToDrop } from '@/data/arena';
+import { ARENA, FIGHTER, distanceToDrop } from '@/data/arena';
+import { COMBO, favouredMark } from '@/data/combos';
+import { openCallFor } from '@/sim/marks';
+import { clutchRadius } from '@/sim/zones';
 import { abilityOf, type AbilityDef, type ElementId } from '@/data/elements';
 import { BUTTON, emptyCommand, type InputCommand } from '@/input/command';
 import { blockedByWall } from '@/sim/obstacles';
@@ -18,9 +21,11 @@ import {
   type Personality,
 } from './tiers';
 
-/** How far a point is from a lethal edge: the short ends, or the duel platform's rim. */
-const edgeGap = (world: WorldState, x: number, z: number): number =>
-  world.round.ring ? Math.min(distanceToDrop(z), DUEL_RING.radius - Math.hypot(x, z)) : distanceToDrop(z);
+/** How far a point is from a lethal edge: the short ends, or the clutch ring's rim. */
+const edgeGap = (world: WorldState, x: number, z: number): number => {
+  const ring = clutchRadius(world);
+  return ring > 0 ? Math.min(distanceToDrop(z), ring - Math.hypot(x, z)) : distanceToDrop(z);
+};
 
 /** The range band each kit fights from. Everything else bends around this. */
 const HOME_RANGE: Record<ElementId, number> = {
@@ -119,6 +124,9 @@ export class Bot {
     if (world.fighters.length === 2) return world.fighters[this.id === 0 ? 1 : 0];
     const enemies = world.fighters.filter((f) => hostile(me, f) && f.state !== "down" && !f.falling);
     if (!enemies.length) return world.fighters.find((f) => hostile(me, f)) ?? me;
+    // A teammate called a combo: drop whoever we were on and cash it in.
+    const called = enemies.find((f) => f.marks.length > 0 && !!openCallFor(world, f, me));
+    if (called) { this.currentFoe = called.id; this.foeUntilTick = world.tick + 30; return called; }
     const held = enemies.find((f) => f.id === this.currentFoe);
     if (held && world.tick < this.foeUntilTick) return held;
     let pick: Fighter | undefined;
@@ -213,7 +221,7 @@ export class Bot {
     // ends count — the rails are safe now, and a bot that still flinched away
     // from them gave up half the deck for nothing.
     if (edgeGap(world, me.pos.x, me.pos.z) < ARENA.edgeMargin + 1.5) {
-      const inwardYaw = world.round.ring
+      const inwardYaw = world.round.clutchRing
         ? dirToYaw({ x: -me.pos.x, z: -me.pos.z })
         : dirToYaw({ x: 0, z: -Math.sign(me.pos.z) || 1 });
       const delta = shortestAngle(cmd.aimYaw, inwardYaw);
@@ -308,6 +316,10 @@ export class Bot {
       }
     }
 
+    // --- team combo --------------------------------------------------------
+    // Our mark is on a foe and a teammate can reach them: ping it.
+    if (this.wantsCall(world)) cmd.buttons |= BUTTON.call;
+
     // --- offence ---------------------------------------------------------
     cmd.buttons |= this.chooseAttack(world, rng, distance);
 
@@ -388,8 +400,6 @@ export class Bot {
     // the Trickster wobbles most, the Zoner barely at all.
     this.committedRange += randomSpread(rng, this.persona.mixup * 2.5) + this.standoff;
     this.committedRange = Math.max(2.5, this.committedRange);
-    // The decider is melee only: nothing reaches from range, so fight in the pocket.
-    if (world.round.ring) this.committedRange = 1.8 + random(rng) * 0.6;
 
     // Occasionally set up a feint: give ground for a beat while holding fire, to
     // draw a whiff we can then punish. Only from a neutral, in-range footing.
@@ -592,6 +602,46 @@ export class Bot {
     return yaw + randomSpread(rng, this.tier.aimError);
   }
 
+  /**
+   * Call Combo: one of our marks is on a foe, the call is off cooldown, and a
+   * teammate is near enough to make it pay. Locks are always worth a call;
+   * soft marks only when the teammate's element has a reaction for it.
+   */
+  private wantsCall(world: WorldState): boolean {
+    const me = world.fighters[this.id];
+    if (world.tick < me.callReadyAt || me.chi < COMBO.callChi + 4) return false;
+    for (const foe of world.fighters) {
+      if (!hostile(me, foe) || foe.state === 'down' || foe.falling) continue;
+      for (const m of foe.marks) {
+        if (m.byId !== me.id || m.calledUntil > world.tick || m.until <= world.tick + 6) continue;
+        if (this.mateCanFollow(world, foe, m.lock ? undefined : m.kind)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** A standing teammate within striking distance of `foe` (and, for a soft mark, one who reacts with it). */
+  private mateCanFollow(world: WorldState, foe: Fighter, kind?: Fighter['marks'][number]['kind']): boolean {
+    const me = world.fighters[this.id];
+    return world.fighters.some((f) => f.id !== me.id && !hostile(me, f) && f.state !== 'down' && !f.falling
+      && Math.hypot(f.pos.x - foe.pos.x, f.pos.z - foe.pos.z) < 22
+      && (!kind || favouredMark(f.element).includes(kind)));
+  }
+
+  /** The heaviest ready button that reaches the called foe. */
+  private cashIn(world: WorldState, distance: number): number {
+    const me = world.fighters[this.id];
+    if (me.state !== 'idle') return 0;
+    const ready = (def: AbilityDef) => me.chi >= def.chiCost && (me.cooldowns[def.id] ?? 0) <= world.tick && reaches(def, distance);
+    const ult = abilityOf(me, 'ultimate');
+    if (me.ult >= (ult.ultCost ?? 100) && ult.kind !== 'selfHeal' && reaches(ult, distance)) return BUTTON.ultimate;
+    const secondary = abilityOf(me, 'secondary');
+    if (ready(secondary) && secondary.damage > 0 && secondary.kind !== 'wall' && secondary.kind !== 'guard') return BUTTON.secondary;
+    const primary = abilityOf(me, 'primary');
+    if (ready(primary)) return BUTTON.primary;
+    return 0;
+  }
+
   /** Picks which button to hold this tick, given the kit and the range. */
   private chooseAttack(world: WorldState, rng: RngState, distance: number): number {
     const me = world.fighters[this.id];
@@ -600,13 +650,14 @@ export class Bot {
       this.nextAttackTick = world.tick + this.tier.attackPauseTicks;
       return 0;
     }
+    // Holding a lock (Frost Line): bending anything would let go of it.
+    if (me.holdTarget >= 0) return 0;
+    // A called combo on our target is worth more than any pause or feint.
+    const payoff = foe.marks.length > 0 ? openCallFor(world, foe, me) : undefined;
+    if (payoff) return this.cashIn(world, distance);
     if (me.state === 'idle' && world.tick < this.nextAttackTick) return 0;
     // Mid-feint: hold fire. The whole point is to look like an opening.
     if (world.tick < this.feintUntilTick) return 0;
-    // Decider: every strike dies at arm's reach, so swinging from further out is wasted chi.
-    if (world.round.ring && distance > DUEL_RING.reach + 1.6) return 0;
-    // Hand to hand: only the combo exists, so just keep the string going.
-    if (world.round.ring) return BUTTON.primary;
 
     const ult = abilityOf(me, 'ultimate');
     const secondary = abilityOf(me, 'secondary');
@@ -638,6 +689,12 @@ export class Bot {
     const utilityReady =
       me.chi >= utility.chiCost + FIGHTER.dodgeChi * 0.5 &&
       (me.cooldowns[utility.id] ?? 0) <= world.tick;
+
+    // A setup move: throw it when a teammate is close enough to follow up.
+    if (utilityReady && utility.status?.mark && world.tick >= foe.lockImmuneUntil && !foe.marks.some((m) => m.lock)) {
+      const reach = utility.projectile ? utility.projectile.speed * utility.projectile.lifetime * 0.85 : (utility.radius ?? 6) * 0.85;
+      if (distance < reach && distance > 2.5 && this.mateCanFollow(world, foe) && random(rng) < 0.5) return BUTTON.utility;
+    }
 
     if (utilityReady) {
       switch (utility.kind) {
@@ -741,6 +798,14 @@ export class Bot {
     return BUTTON.primary;
   }
 }
+
+/** True if any button in `def` could reach `distance` from here. */
+const reaches = (def: AbilityDef, distance: number): boolean => {
+  if (def.kind === 'projectile') return !!def.projectile && distance < Math.min(def.projectile.speed * def.projectile.lifetime, lobRange(def)) * 0.9;
+  if (def.kind === 'hitscan' || def.kind === 'channel' || def.kind === 'arc' || def.kind === 'dash') return distance < (def.range ?? 6) + (def.kind === 'dash' ? (def.dashSpeed ?? 20) * (def.dashSeconds ?? 0.3) : 0);
+  if (def.kind === 'aoe' || def.kind === 'vortex') return distance < (def.radius ?? 5) * 0.9;
+  return false;
+};
 
 /** How far an ultimate can reach, whatever shape it comes in. */
 const ultimateReach = (ult: AbilityDef): number => {
