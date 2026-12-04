@@ -16,6 +16,8 @@ export const BUTTON = {
   sprint: 1 << 9,
   technique: 1 << 10,
   speak: 1 << 11,
+  /** Team combo: ping the foe you marked so a teammate can cash it in. */
+  call: 1 << 12,
 } as const;
 
 export type ButtonName = keyof typeof BUTTON;

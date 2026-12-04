@@ -1,6 +1,6 @@
 import { launchVelocity } from './aim';
 import { targets, hostile } from './context';
-import { DUEL_RING, distanceToEdge } from '@/data/arena';
+import { distanceToEdge } from '@/data/arena';
 import type { AbilityDef } from '@/data/elements';
 import { BLOCK_PARRY_WINDOW, applyDamage, rewardParry } from './combat';
 import { spawnHazard } from './hazards';
@@ -9,6 +9,8 @@ import { damageWall, sweepAgainstWalls } from './obstacles';
 import type { Fighter, Projectile, WorldState } from './types';
 import { TICK_DT, ticks } from './types';
 import { yawToDir } from './vec';
+import { COMBO } from '@/data/combos';
+import { openCallFor } from './marks';
 
 /** Lateral distance from the spine to the throwing hand. Matches the rig. */
 const HAND_OFFSET = 0.45;
@@ -171,8 +173,7 @@ const spawnOne = (
     damage: def.damage,
     poiseDamage: def.poiseDamage,
     knockback: def.knockback,
-    // The decider is melee only: a shot is a point-blank strike that dies at arm's reach.
-    expiresAt: world.tick + Math.max(1, ticks(world.round.ring && spec.speed > 0 ? Math.min(spec.lifetime, DUEL_RING.reach / spec.speed) : spec.lifetime)),
+    expiresAt: world.tick + Math.max(1, ticks(spec.lifetime)),
     // Fired from the caster's own elevation, so an airborne shot flies high.
     height: f.y + spec.height,
     // A lob leaves the hand climbing; a flat shot does not.
@@ -433,6 +434,17 @@ const closestApproach = (dx: number, dz: number, vx: number, vz: number): number
  * half a metre per tick, so a naive overlap check would tunnel straight
  * through a fighter at high speed.
  */
+/** The foe a teammate of `owner` has called a combo on, if any (nearest first). */
+const calledTargetFor = (world: WorldState, owner: Fighter): Fighter | undefined => {
+  let best: Fighter | undefined; let bestD = Infinity;
+  for (const o of world.fighters) {
+    if (o.state === 'down' || o.falling || !o.marks.length || !openCallFor(world, o, owner)) continue;
+    const d = Math.hypot(o.pos.x - owner.pos.x, o.pos.z - owner.pos.z);
+    if (d < bestD) { best = o; bestD = d; }
+  }
+  return best;
+};
+
 export const updateProjectiles = (world: WorldState): void => {
   const clashed = resolveClashes(world);
   const survivors: Projectile[] = [];
@@ -454,6 +466,28 @@ export const updateProjectiles = (world: WorldState): void => {
       const after = Math.hypot(p.vel.x, p.vel.z) || 1;
       p.vel.x = (p.vel.x / after) * speed;
       p.vel.z = (p.vel.z / after) * speed;
+    }
+
+    // COMBO AIM ASSIST. A shot from a teammate of whoever called a mark bends
+    // gently toward the called foe, as long as it is already heading their way.
+    const owner = world.fighters[p.owner];
+    const called = owner && !p.spent ? calledTargetFor(world, owner) : undefined;
+    if (called) {
+      const speed = Math.hypot(p.vel.x, p.vel.z) || 1;
+      const tx = called.pos.x - p.pos.x, tz = called.pos.z - p.pos.z;
+      const d = Math.hypot(tx, tz) || 1;
+      const hx = p.vel.x / speed, hz = p.vel.z / speed;
+      const dot = (hx * tx + hz * tz) / d;
+      if (dot > 0.75) {
+        const want = Math.atan2(tz, tx), have = Math.atan2(hz, hx);
+        let turn = want - have;
+        while (turn > Math.PI) turn -= 2 * Math.PI;
+        while (turn < -Math.PI) turn += 2 * Math.PI;
+        const max = COMBO.homing * TICK_DT;
+        const a = have + Math.max(-max, Math.min(max, turn));
+        p.vel.x = Math.cos(a) * speed;
+        p.vel.z = Math.sin(a) * speed;
+      }
     }
 
     const startX = p.pos.x;
@@ -496,7 +530,9 @@ export const updateProjectiles = (world: WorldState): void => {
 
     const candidates = targets(world,world.fighters[p.owner]).flatMap(target => {
       if (!overlapsHeight(target,p.height-p.radius,p.height+p.radius)) return [];
-      const hit = sweptCircleHit(startX,startZ,nextX,nextZ,p.radius,target.pos.x,target.pos.z,target.radius);
+      // A called target is easier to land on for the caller's teammates.
+      const radius = owner && openCallFor(world, target, owner) ? p.radius * COMBO.aimRadius : p.radius;
+      const hit = sweptCircleHit(startX,startZ,nextX,nextZ,radius,target.pos.x,target.pos.z,target.radius);
       return hit ? [{target,hit,d:Math.hypot(hit.x-startX,hit.z-startZ)}] : [];
     }).sort((a,b)=>a.d-b.d);
     const {target,hit} = candidates[0] ?? {};

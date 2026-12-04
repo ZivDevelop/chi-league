@@ -7,7 +7,7 @@
  *
  * Rolled from the world's own rng, so every machine in an online match (and
  * every replay of a seeded sim) gets the same condition on the same round.
- * The decider ring never gets one: that round is about the two benders alone.
+ * Round one never gets one.
  */
 import { FIGHTER } from '@/data/arena';
 import { random } from './rng';
@@ -68,7 +68,7 @@ const LIST = 0.7;
 export const setUpVenue = (world: WorldState): void => {
   const v = world.venue;
   world.round.list = 0;
-  if (v === undefined || world.round.ring) return;
+  if (v === undefined) return;
   if (v === 1) world.round.list = random(world.rng) < 0.5 ? -LIST : LIST;
   const prop = (x: number, height: number, halfWidth: number, thickness: number, hp: number): void => {
     const obstacle = {
@@ -94,7 +94,7 @@ export const rollModifier = (world: WorldState): void => {
   const last = r.modifier ?? null;
   r.modifier = null;
   r.wind = 0;
-  if (r.ring || r.number < 2) return;
+  if (r.number < 2) return;
   if (random(world.rng) >= MODIFIER_CHANCE) return;
   const options = ALL.filter((m) => m !== last);
   r.modifier = options[Math.floor(random(world.rng) * options.length)];

@@ -9,6 +9,7 @@
  */
 import { Bot } from '@/ai/bot';
 import { FIGHTER } from '@/data/arena';
+import { REACTIONS } from '@/data/combos';
 import { adjustTier, PERSONALITIES, type Personality, type PlayDifficulty } from '@/ai/tiers';
 import type { ElementId, Loadout } from '@/data/elements';
 import { emptyCommand, type InputCommand } from '@/input/command';
@@ -129,6 +130,10 @@ export interface BoxScore {
   stands: number;
   /** Of those, rounds won alone against all three (One-Man Army). */
   armies: number;
+  /** Clutch one-on-ones won (both sides down to one, ring closing). Ranked pays a bonus for these. */
+  clutchWins: number;
+  /** Called team combos this bender cashed in. */
+  combos: number;
 }
 
 /** `star`: a line the results screen always keeps, like a round won alone. */
@@ -243,7 +248,7 @@ export class LeagueMatch {
       const team = i < home.lineup.length ? home.team : away.team;
       return new Bot(i, tierOf(b, stats[i], team.tactics), personaFor(b));
     });
-    this.box = this.benders.map((b) => ({ bender: b.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0, armies: 0 }));
+    this.box = this.benders.map((b) => ({ bender: b.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0, armies: 0, clutchWins: 0, combos: 0 }));
     this.lastHitBy = this.benders.map(() => -1);
     this.nextTrip = this.benders.map(() => ticks(6 + random(this.rng) * 10));
     // Element synergies are coaching bonuses that are always on.
@@ -258,11 +263,6 @@ export class LeagueMatch {
     this.calls[0].formation = this.planFor(0).shape;
     this.calls[1].formation = this.planFor(1).shape;
     this.world.fighters.forEach((_, i) => this.rebuildSeat(i));
-    if (options.humanSeats) {
-      // Online the 2–2 decider has no coach to ask: each side sends its first human.
-      const first = (t: number) => options.humanSeats!.find((s) => this.teamOfFighter(s) === t) ?? null;
-      this.world.round.deciderPick = [first(0), first(1)];
-    }
     this.say(0, `${home.team.name} vs ${away.team.name}! Benders, take your zones!`, 'hype');
     const [ph, pa] = [this.planFor(0).playbook, this.planFor(1).playbook];
     const edge = matchup(ph, pa);
@@ -369,7 +369,7 @@ export class LeagueMatch {
       const covered = this.calls[t].formation === 'group' && w.fighters.some((o) => o !== f && (o.team ?? 0) === t && o.state !== 'down' && !o.falling && Math.hypot(o.pos.x - f.pos.x, o.pos.z - f.pos.z) < GROUP_COVER.range);
       const cover = covered ? GROUP_COVER : { power: 1, resist: 1 };
       // Rally: two against three, the short-handed pair dig in (a lone bender has the Last Stand instead).
-      const rally = up[t] === 2 && up[1 - t] === 3 && !w.round.ring ? COMEBACK.rally : { power: 1, resist: 1, stability: 1 };
+      const rally = up[t] === 2 && up[1 - t] === 3 ? COMEBACK.rally : { power: 1, resist: 1, stability: 1 };
       const behind = wins[t] < wins[1 - t];
       const clutch = b.quirks.includes('clutch') && behind ? 1.15 : 1;
       // Traits that wake up with the scoreboard: Comeback Kid, Fast Starter, Closer.
@@ -400,13 +400,11 @@ export class LeagueMatch {
 
   /**
    * MATCH POINT. A team one round from going home walks out with its backs to
-   * the wall: every starter's ultimate charged a chunk on the spot. Not in the
-   * decider, where both sides are already there.
+   * the wall: every starter's ultimate charged a chunk on the spot.
    */
   private backsToTheWall(): void {
     const w = this.world;
     const wins = w.round.teamWins ?? [0, 0];
-    if (w.round.ring) return;
     for (const t of [0, 1]) {
       if (wins[1 - t] !== LEAGUE_MATCH.roundsToWin - 1 || wins[t] >= wins[1 - t]) continue;
       for (const f of w.fighters) if ((f.team ?? 0) === t && !f.benched) f.ult = Math.min(FIGHTER.maxUlt, f.ult + COMEBACK.wallUlt);
@@ -525,7 +523,22 @@ export class LeagueMatch {
           this.backUsed = [false, false];
           this.backsToTheWall();
           this.roundKos = this.benders.map(() => 0);
-          this.say(w.tick, e.clash ? `ELEMENT CLASH! The ${e.clash}benders settle it one on one!` : e.duel ? 'CHAMPIONS CLASH! No shared element, so the best bender on each side settles it one on one!' : `Round ${e.number} — FIGHT!`, 'hype');
+          this.say(w.tick, `Round ${e.number} — FIGHT!`, 'hype');
+          break;
+        case 'clutchStart': {
+          const [a, b] = e.fighters;
+          this.say(w.tick, pick(this.rng, [
+            `CLUTCH! ${this.nameOf(a)} against ${this.nameOf(b)}, and the ring is closing in!`,
+            `One each! ${this.nameOf(a)} and ${this.nameOf(b)} settle it in the ring. CLUTCH TIME!`,
+          ]), 'hype');
+          break;
+        }
+        case 'combo':
+          this.box[e.attacker].combos += 1;
+          if (e.reaction !== 'combo' || random(this.rng) < 0.4) {
+            const label = REACTIONS[e.reaction].name.toUpperCase();
+            this.say(w.tick, `${label}! ${this.nameOf(e.attacker)} cashes in the call on ${this.nameOf(e.target)}!`, 'hype', this.teamOfFighter(e.attacker));
+          }
           break;
         case 'overtime':
           this.say(w.tick, pick(this.rng, [
@@ -536,6 +549,15 @@ export class LeagueMatch {
         case 'roundEnd': {
           const name = e.winner === null ? null : e.winner === 0 ? this.options.home.team.name : this.options.away.team.name;
           this.say(w.tick, name ? `${name} take round ${w.round.number}!` : `Round ${w.round.number} is a dead heat!`, 'hype', e.winner ?? undefined);
+          // The clutch winner goes in the book.
+          const clutch = w.round.clutchRing;
+          if (clutch && e.winner !== null) {
+            for (const id of clutch.fighters) {
+              if ((w.fighters[id].team ?? 0) !== e.winner) continue;
+              this.box[id].clutchWins += 1;
+              this.say(w.tick, `${this.nameOf(id)} WINS THE CLUTCH!`, 'hype', e.winner);
+            }
+          }
           // A Last Stand that won the round goes in the book.
           w.fighters.forEach((f, i) => {
             // Alone at the bell: a round won after a teammate came Back In It is a team round.
@@ -918,7 +940,7 @@ export class LeagueMatch {
     f.damageResistance = toughnessOf(bender);
     this.world.fighters[seat] = f;
     this.benched.push(this.box[seat]);
-    this.box[seat] = { bender: bender.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0, armies: 0 };
+    this.box[seat] = { bender: bender.id, damage: 0, taken: 0, knockouts: 0, pushes: 0, ringOuts: 0, parries: 0, stands: 0, armies: 0, clutchWins: 0, combos: 0 };
     this.benders[seat] = bender;
     if (this.bots[seat]) this.bots[seat] = new Bot(seat, tierOf(bender, effectiveStats(bender), this.sideOf(f.team ?? 0).team.tactics), personaFor(bender));
     this.rebuildSeat(seat);

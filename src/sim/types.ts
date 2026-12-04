@@ -7,6 +7,7 @@ import type {
   ProjectileBody,
   StatusSpec,
 } from '@/data/elements';
+import type { MarkKind, ReactionId } from '@/data/combos';
 
 export const TICK_RATE = 60;
 export const TICK_DT = 1 / TICK_RATE;
@@ -15,6 +16,26 @@ export const TICK_DT = 1 / TICK_RATE;
 export const ticks = (seconds: number): number => Math.max(1, Math.round(seconds * TICK_RATE));
 
 export type FighterId = number;
+
+/**
+ * A team-combo mark (see data/combos.ts). One per kind per fighter; a fresh
+ * mark of the same kind replaces the old one unless the old one is a lock.
+ */
+export interface Mark {
+  kind: MarkKind;
+  /** The bender who set it up — the only one who may call it. */
+  byId: FighterId;
+  /** The marker's team: only its members cash the call in. */
+  team: number;
+  /** Tick the mark wears off. */
+  until: number;
+  /** 1 for now; room for stacking marks later. */
+  strength: number;
+  /** Takes control away (frozen, pinned, a hung airborne). Gated by lock immunity. */
+  lock: boolean;
+  /** The call's window is open through this tick. 0 = not called (or already cashed in). */
+  calledUntil: number;
+}
 
 /**
  * A fighter's action state. Only `idle` accepts new ability inputs; everything
@@ -207,6 +228,16 @@ export interface Fighter {
   clutch?: { start: number; until: number; from: { x: number; y: number; z: number }; to: { x: number; z: number } };
   /** League: sitting this round out (a one-on-one decider). Out of play and off the deck. */
   benched?: boolean;
+  /** Team-combo marks on this fighter. See sim/marks.ts. */
+  marks: Mark[];
+  /** No new lock mark takes hold before this tick: nobody gets chain-locked. */
+  lockImmuneUntil: number;
+  /** Earliest tick this fighter may Call Combo again. */
+  callReadyAt: number;
+  /** The fighter this one is holding a lock on (Frost Line), or -1. */
+  holdTarget: FighterId;
+  /** League: clutch one-on-ones this bender has won. Lifetime, like roundWins. */
+  clutchWins: number;
   /** Ground grip, 1 = normal. Lowered by a Slick Deck round. */
   traction?: number;
 
@@ -331,14 +362,17 @@ export interface RoundState {
   clock: number;
   /** League only: rounds won per team. Winners above are TEAM ids in league mode. */
   teamWins?: [number, number];
-  /** League decider at 2-2: the element whose benders settle it one on one (the rest sit out). */
-  clash?: ElementId | null;
-  /** League decider with no shared element: each side's hardest hitter, one on one. */
-  duel?: boolean;
-  /** League decider: the fighter each team (by team index) sends into the ring, when its coach picked one. */
-  deciderPick?: (number | null)[];
-  /** League decider: the duel ring is up, and nobody leaves its circle. */
+  /**
+   * @deprecated The melee-only decider is gone and nothing sets this any more.
+   * Kept only so render code that still reads it compiles; see clutchRing.
+   */
   ring?: boolean;
+  /**
+   * League CLUTCH: both sides are down to one standing bender. The deck becomes
+   * a ring centred on the middle that shrinks from `from` to CLUTCH.endRadius
+   * over CLUTCH.shrinkSeconds; past its edge is a ring-out. See sim/zones.ts.
+   */
+  clutchRing?: { start: number; from: number; fighters: FighterId[] } | null;
   /**
    * League sudden death: set when the clock ran out on a close round. Holds the
    * ground each team had taken when it began; the first team to add to it wins.
@@ -475,7 +509,18 @@ export type SimEvent =
   /** League: the clock ran out on a close round. Sudden death: the next team to gain ground wins. */
   | { type: 'overtime' }
   /** League: a knocked-out bender is back on the deck mid-round (zone three), earned by a Last Stand knockout. */
-  | { type: 'roundStart'; number: number; clash?: ElementId | null; duel?: boolean }
+  | { type: 'roundStart'; number: number }
+  /**
+   * A team-combo mark went on (or came off) a fighter. `lock` marks take control
+   * away; `until` is when it wears off unless something ends it sooner.
+   */
+  | { type: 'mark'; fighter: FighterId; kind: MarkKind; by: FighterId; until: number; lock: boolean; ended?: boolean }
+  /** The marker pinged the combo: teammates' hits on `target` pay off until `until`. */
+  | { type: 'comboCall'; fighter: FighterId; target: FighterId; kind: MarkKind; until: number }
+  /** A called combo was cashed in. `mult` is the damage multiplier the hit got. */
+  | { type: 'combo'; reaction: ReactionId; attacker: FighterId; target: FighterId; mult: number; pos: Vec2 }
+  /** League: both sides down to one. The ring closes in; first knockout or ring-out wins. */
+  | { type: 'clutchStart'; fighters: FighterId[]; radius: number }
   | { type: 'roundEnd'; winner: FighterId | null }
   | { type: 'matchEnd'; winner: FighterId | null };
 

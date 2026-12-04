@@ -40,7 +40,7 @@ const CROWD = [0.04, 0.35, 0.6, 0.85, 1];
 const KEYS: [string, string][] = [
   ['H', 'hide HUD + menus'], ['L', 'letterbox bars'], ['M', 'music'],
   ['[ ]', 'crowd: Mudpit ↔ Grand Arena'], ['U', 'charge all ultimates'], ['K', 'ring-out'],
-  ['N', 'jump to Element Clash'], ['J', 'slow-mo 0.35x'], ['P', 'freeze frame'],
+  ['J', 'slow-mo 0.35x'], ['P', 'freeze frame'],
   ['F', 'fire bender POV: eyes → shoulder → off'],
 ];
 const POV = ['off', 'eyes', 'shoulder'] as const;
@@ -116,7 +116,6 @@ export function installTrailer(engine: Engine): void {
       // While riding with the fire bender, the ultimate is theirs.
       case e.code === 'KeyU': m?.trailerUltimates(pov && m ? m.trailerSeat('fire') : undefined); break;
       case e.code === 'KeyK': m?.trailerRingOut(); break;
-      case e.code === 'KeyN': m?.trailerClash(); break;
       case e.code === 'KeyJ': slow = !slow; m?.trailerSlow(slow ? 0.35 : 1); break;
       case e.code === 'KeyP': if (m) frozen = m.trailerFreeze(); break;
       case e.code === 'KeyF': {

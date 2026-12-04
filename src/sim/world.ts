@@ -4,7 +4,6 @@ import {
   FIGHTER,
   IMPACT,
   MATCH,
-  DUEL_RING,
   RAIL,
   distanceToDrop,
   hitWeight,
@@ -33,7 +32,8 @@ import { isLive, ringOut, updateRound } from './rounds';
 import type { Fighter, WorldState } from './types';
 import { TICK_DT, ticks } from './types';
 import { hostile } from './context';
-import { LEAGUE_MATCH, clampToRing, enforceZones, offRing, tryClutch, updateClutch, updateLeagueRound } from './zones';
+import { LEAGUE_MATCH, clampToRing, clutchRadius, enforceZones, offRing, tryClutch, updateClutch, updateLeagueRound } from './zones';
+import { tryCall, updateMarks } from './marks';
 
 export interface WorldOptions {
   elements: [ElementId, ElementId];
@@ -167,13 +167,15 @@ export const step = (world: WorldState, inputs: InputCommand[]): void => {
 
     if (live && world.mode === 'league') tryClutch(world, f, cmd);
     if (live) {
+      updateMarks(world, f);
+      tryCall(world, f, cmd);
       updateBlock(f, cmd, world.tick);
       tryJump(world, f, cmd);
       tryDodge(world, f, cmd);
       updateAbilities(world, f, opponent, cmd);
     }
 
-    applyLanding(world, f, moveFighter(f, cmd, world.tick, world.round.ring ? DUEL_RING.radius : 0));
+    applyLanding(world, f, moveFighter(f, cmd, world.tick, clutchRadius(world)));
     regenerate(f, world.tick);
     if (live) updateBurn(world, f);
     f.prevButtons = cmd.buttons;
@@ -274,6 +276,7 @@ const moveFighter = (f: Fighter, cmd: InputCommand, tick: number, ring: number):
  * by bounceOffRails below.
  */
 const enforceBounds = (world: WorldState, live: boolean): void => {
+  const ring = clutchRadius(world);
   for (const f of world.fighters) {
     if (f.benched) continue;
     if (f.falling) {
@@ -290,14 +293,14 @@ const enforceBounds = (world: WorldState, live: boolean): void => {
 
     if (f.state === 'down') {
       clampToArena(f);
-      if (world.round.ring) clampToRing(f);
+      clampToRing(f, ring);
       continue;
     }
 
     if (distanceToDrop(f.pos.z) < 0 || offRing(world, f)) {
       if (!live) {
         clampToArena(f);
-        if (world.round.ring) clampToRing(f);
+        clampToRing(f, ring);
         continue;
       }
       // Momentum is kept, so being blasted off carries you outward as you go.

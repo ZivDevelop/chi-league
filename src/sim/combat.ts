@@ -1,6 +1,8 @@
 import { hostile } from './context';
 import { FIGHTER, IMPACT, LEAGUE, hitWeight } from '@/data/arena';
 import { BURN, FROST, getKit, type ElementId, type StatusSpec } from '@/data/elements';
+import { COMBO, REACTIONS, reactionFor, type Reaction } from '@/data/combos';
+import { applyMark, breakHold, openCallFor, removeMark } from './marks';
 import type { Fighter, WorldState } from './types';
 import { ticks } from './types';
 import { clamp, type Vec2 } from './vec';
@@ -85,6 +87,7 @@ export const applyStatus = (
   if (status.slow !== undefined) setMove(status.slow, status.slowSeconds ?? 1);
   if (status.rootSeconds !== undefined) setMove(0, status.rootSeconds);
 
+  let frozeSolid = false;
   if (status.frost) {
     // Stacks decay if the pressure stops, so frost has to be maintained.
     if (world.tick >= target.frostDecayAt) target.frostStacks = 0;
@@ -95,8 +98,19 @@ export const applyStatus = (
       target.frostStacks = 0;
       setMove(0, FROST.rootSeconds);
       world.events.push({ type: 'freeze', fighter: target.id });
+      frozeSolid = true;
     }
   }
+
+  // TEAM-COMBO MARKS. A move may name its mark outright; otherwise the status
+  // it carries leaves a soft one (no lock) that a teammate can still be called in on.
+  if (!attacker || attacker.id === target.id) return;
+  if (status.mark) applyMark(world, target, status.mark, attacker);
+  const named = status.mark?.kind;
+  if (frozeSolid && named !== 'frozen') applyMark(world, target, { kind: 'frozen', seconds: FROST.rootSeconds }, attacker);
+  if (status.burnSeconds && named !== 'scorched') applyMark(world, target, { kind: 'scorched', seconds: Math.max(COMBO.scorchedMinSeconds, status.burnSeconds) }, attacker);
+  if ((status.knockup ?? 0) >= 6 && named !== 'airborne') applyMark(world, target, { kind: 'airborne', seconds: COMBO.airborneSeconds }, attacker);
+  if (status.rootSeconds && named !== 'pinned') applyMark(world, target, { kind: 'pinned', seconds: status.rootSeconds }, attacker);
 };
 
 /**
@@ -196,6 +210,8 @@ export const rewardParry = (world: WorldState, target: Fighter, pos: Vec2): void
 
 export const applyDamage = (world: WorldState, input: DamageInput): DamageResult => {
   const { attacker, target } = input;
+  // A frozen fighter cannot raise a guard, whatever the block bit says.
+  if (target.marks.some((m) => m.lock && m.kind === 'frozen')) target.blocking = false;
 
   if (!hostile(attacker, target)) return 'evaded';
   if (target.state === 'down') return 'evaded';
@@ -219,6 +235,24 @@ export const applyDamage = (world: WorldState, input: DamageInput): DamageResult
     attacker.knockback.z -= input.dirZ * PARRY_SHOVE;
     rewardParry(world, target, input.pos);
     return 'parried';
+  }
+
+  // THE PAYOFF. A teammate of whoever called a mark on this target lands a
+  // clean hit inside the window: the hit is boosted and, for the right element
+  // pairing, sets off a reaction. One payoff per call.
+  const call = blocked ? undefined : openCallFor(world, target, attacker);
+  let reaction: Reaction | null = null;
+  if (call) {
+    const heavy = input.damage >= COMBO.heavyDamage || input.poiseDamage >= COMBO.heavyPoise;
+    reaction = REACTIONS[reactionFor(call.kind, input.element, heavy)];
+    call.calledUntil = 0;
+    if (reaction.endsMark) removeMark(world, target, call);
+    input = {
+      ...input,
+      damage: input.damage * reaction.mult,
+      poiseDamage: input.poiseDamage * reaction.poise,
+      knockback: input.knockback * reaction.knockback,
+    };
   }
 
   const scale = blocked ? 1 - FIGHTER.blockReduction : 1;
@@ -278,8 +312,25 @@ export const applyDamage = (world: WorldState, input: DamageInput): DamageResult
   // Poise. Blocking absorbs most of it, so pressure alone cannot break a guard.
   // Debuffs are a clean-hit reward: blocking eats the slow along with the damage.
   if (!blocked) applyStatus(world, target, armored&&input.status?{...input.status,knockup:undefined}:input.status, attacker);
+  // Every clean water hit leaves them drenched, the setup for Scald and Undertow.
+  if (!blocked && input.element === 'water' && !input.status?.mark) applyMark(world, target, { kind: 'drenched', seconds: COMBO.drenchedSeconds }, attacker);
 
-  const poiseHit = input.poiseDamage * (blocked ? 0.25 : 1);
+  if (reaction) {
+    if (reaction.spike && !target.grounded) target.vy = Math.min(target.vy, -reaction.spike);
+    if (reaction.burn) applyStatus(world, target, { burnSeconds: reaction.burn }, attacker);
+    if (reaction.spread) {
+      for (const o of world.fighters) {
+        if (o === target || o.state === 'down' || o.falling || !hostile(attacker, o)) continue;
+        if (Math.hypot(o.pos.x - target.pos.x, o.pos.z - target.pos.z) <= reaction.spread) applyStatus(world, o, { burnSeconds: reaction.burn ?? 2 }, attacker);
+      }
+    }
+    world.events.push({ type: 'combo', reaction: reaction.id, attacker: attacker.id, target: target.id, mult: reaction.mult, pos: { x: target.pos.x, z: target.pos.z } });
+  }
+
+  // A holding caster who takes a real hit loses the lock they were keeping up.
+  if (target.holdTarget >= 0 && !blocked && damage >= COMBO.holdBreakDamage * FIGHTER.damageScale) breakHold(world, target);
+
+  const poiseHit = reaction?.poiseBreak && !armored ? Math.max(input.poiseDamage, target.poise + 1) : input.poiseDamage * (blocked ? 0.25 : 1);
   target.poise -= poiseHit;
   target.poiseLockUntil = world.tick + ticks(FIGHTER.poiseRegenDelay);
 
