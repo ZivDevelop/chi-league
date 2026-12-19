@@ -19,10 +19,96 @@ interface Lamp {
   housing: THREE.Mesh;
   /** Per-lamp phase so the bank never flickers in lockstep. */
   phase: number;
+  /** The soft light cone this lamp throws onto the deck. */
+  beam: THREE.ShaderMaterial;
 }
 
 const W = ARENA.halfWidth;
 const L = ARENA.halfLength;
+
+/** Stand geometry, shared by the stands, the corner towers and the bridges. */
+const STAND = {
+  rows: 12,
+  run: 1.35,
+  rise: 0.95,
+  base: -2.4,
+  /** Inner edge of the side (X) stands and the end (Z) stands. */
+  innerX: W + 9.5,
+  innerZ: L + 12.5,
+  /** Half-span of each block along its own length. */
+  spanX: L + 11,
+  spanZ: W + 8,
+} as const;
+
+/**
+ * The element each corner of the hall belongs to. Cool elements sit behind the
+ * -Z (cool rope) half and warm ones behind +Z, so the corners agree with the
+ * ropes about whose end is whose. Index i maps to x = i % 2 ? + : -, z = i < 2 ? - : +.
+ */
+const CORNER_ELEMENTS: { color: number; glyph: 'water' | 'air' | 'earth' | 'fire' }[] = [
+  { color: 0x40cfff, glyph: 'water' },
+  { color: 0x9dffe4, glyph: 'air' },
+  { color: 0xc9ad69, glyph: 'earth' },
+  { color: 0xff713a, glyph: 'fire' },
+];
+
+/** A white element glyph inside a ring, on transparent canvas, for tinting. */
+const makeGlyphTexture = (glyph: 'water' | 'air' | 'earth' | 'fire'): THREE.Texture => {
+  const s = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = s;
+  const g = canvas.getContext('2d')!;
+  g.strokeStyle = g.fillStyle = '#fff';
+  g.lineCap = g.lineJoin = 'round';
+  g.lineWidth = 10;
+  g.beginPath(); g.arc(128, 128, 118, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 4;
+  g.beginPath(); g.arc(128, 128, 102, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 14;
+  g.beginPath();
+  if (glyph === 'fire') {
+    g.moveTo(128, 46);
+    g.bezierCurveTo(176, 100, 190, 150, 160, 190);
+    g.bezierCurveTo(140, 214, 116, 214, 96, 190);
+    g.bezierCurveTo(70, 160, 86, 120, 108, 104);
+    g.bezierCurveTo(108, 130, 120, 146, 134, 150);
+    g.bezierCurveTo(146, 120, 140, 84, 128, 46);
+    g.fill();
+  } else if (glyph === 'water') {
+    for (const y of [92, 128, 164]) {
+      g.moveTo(58, y);
+      g.bezierCurveTo(84, y - 26, 104, y - 26, 128, y);
+      g.bezierCurveTo(152, y + 26, 172, y + 26, 198, y);
+    }
+    g.stroke();
+  } else if (glyph === 'earth') {
+    g.moveTo(70, 160); g.lineTo(186, 160); g.lineTo(186, 96); g.lineTo(70, 96); g.closePath();
+    g.moveTo(98, 128); g.lineTo(158, 128);
+    g.moveTo(128, 96); g.lineTo(128, 160);
+    g.stroke();
+  } else {
+    // Air: an opening spiral.
+    for (let a = 0; a < Math.PI * 4.2; a += 0.08) {
+      const r = 8 + a * 6.2;
+      const x = 128 + Math.cos(a) * r;
+      const y = 128 + Math.sin(a) * r;
+      if (a === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+};
+
+/** Places a merged-able geometry along a world segment (local +Y → a..b). */
+const alongSegment = (geo: THREE.BufferGeometry, a: THREE.Vector3, b: THREE.Vector3): THREE.BufferGeometry => {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+  const m = new THREE.Matrix4().compose(a.clone().addScaledVector(dir, 0.5), q, new THREE.Vector3(1, 1, 1));
+  return geo.applyMatrix4(m);
+};
 
 /**
  * The arena: a raised rectangular court in a dark industrial hall.
@@ -42,6 +128,7 @@ export class Stage {
   readonly shakeRoot = new THREE.Group();
 
   private readonly lamps: Lamp[] = [];
+  private readonly towerLanterns: THREE.MeshBasicMaterial[] = [];
   private readonly embers: THREE.Points;
   private readonly emberVelocities: Float32Array;
   private readonly warningMaterial: THREE.MeshBasicMaterial;
@@ -79,9 +166,13 @@ export class Stage {
     this.emberVelocities = velocities;
     this.scene.add(points);
 
+    this.shakeRoot.add(this.buildGround());
+    this.shakeRoot.add(this.buildCornerTowers());
+    this.shakeRoot.add(this.buildBridges());
+
     // Four floating elemental seals frame the court without blocking the fight.
-    const sealColors = [0xff713a, 0x40cfff, 0xc9ad69, 0x9dffe4];
-    sealColors.forEach((color, i) => {
+    // Same corner order as the towers, so each seal floats in front of its own.
+    CORNER_ELEMENTS.forEach(({ color }, i) => {
       const seal = new THREE.Group();
       seal.position.set((i % 2 ? 1 : -1) * (W + 5), 6.5, (i < 2 ? -1 : 1) * (L + 4));
       for (let j = 0; j < 3; j++) {
@@ -103,7 +194,12 @@ export class Stage {
       const f =
         Math.sin(elapsed * 8.3 + l.phase) * 0.6 + Math.sin(elapsed * 21.1 + l.phase * 2.3) * 0.4;
       (l.housing.material as THREE.MeshBasicMaterial).opacity = 0.9 + f * 0.08;
+      l.beam.uniforms.uOpacity.value = 0.075 + f * 0.01;
     }
+    // Tower lanterns breathe slowly, each on its own beat.
+    this.towerLanterns.forEach((m, i) => {
+      m.opacity = 0.82 + Math.sin(elapsed * 1.3 + i * 1.7) * 0.12;
+    });
 
     this.updateEmbers(dt);
 
@@ -473,7 +569,47 @@ export class Stage {
         const housing = new THREE.Mesh(lanternGeo, glow(0xffe2a8, 0.92));
         housing.position.copy(base);
         group.add(housing);
-        this.lamps.push({ housing, phase: Math.random() * Math.PI * 2 });
+
+        // A faint additive cone from the lantern down onto that corner's
+        // quarter of the deck. Fades toward the floor and at grazing angles,
+        // so it reads as haze in the air, not as a solid cone. The cameras
+        // can fly through it without anything popping.
+        const from = new THREE.Vector3(base.x, 10.4, base.z);
+        const to = new THREE.Vector3(sx * 4.5, -0.2, sz * 7.5);
+        const beamMat = new THREE.ShaderMaterial({
+          uniforms: { uColor: { value: new THREE.Color(0xffe2a8) }, uOpacity: { value: 0.075 } },
+          vertexShader: /* glsl */ `
+            varying float vAlong;
+            varying float vFacing;
+            void main() {
+              vAlong = uv.y;
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vec3 n = normalize(normalMatrix * normal);
+              vFacing = abs(dot(n, normalize(-mv.xyz)));
+              gl_Position = projectionMatrix * mv;
+            }`,
+          fragmentShader: /* glsl */ `
+            uniform vec3 uColor;
+            uniform float uOpacity;
+            varying float vAlong;
+            varying float vFacing;
+            void main() {
+              float a = uOpacity * pow(vAlong, 1.4) * smoothstep(0.05, 0.6, vFacing);
+              gl_FragColor = vec4(uColor * a, 1.0);
+            }`,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        });
+        const beam = new THREE.Mesh(
+          alongSegment(new THREE.CylinderGeometry(0.45, 6.5, from.distanceTo(to), 32, 1, true), to, from),
+          beamMat,
+        );
+        beam.renderOrder = 5;
+        group.add(beam);
+        this.lamps.push({ housing, phase: Math.random() * Math.PI * 2, beam: beamMat });
       }
     }
     return group;
@@ -487,10 +623,20 @@ export class Stage {
    */
   private buildStands(): { group: THREE.Group; crowd: THREE.InstancedMesh } {
     const group = new THREE.Group();
-    const ROWS = 12;
-    const RUN = 1.35; // depth of each step
-    const RISE = 0.95;
-    const BASE = -2.4;
+    const ROWS = STAND.rows;
+    const RUN = STAND.run; // depth of each step
+    const RISE = STAND.rise;
+    const BASE = STAND.base;
+    // Detail geometry, merged per material so the extra structure costs a
+    // handful of draw calls rather than hundreds.
+    const stairGeos: THREE.BufferGeometry[] = [];
+    const railGeos: THREE.BufferGeometry[] = [];
+    const parapetGeos: THREE.BufferGeometry[] = [];
+    const copingGeos: THREE.BufferGeometry[] = [];
+    const bulbGeos: THREE.BufferGeometry[] = [];
+    /** Half-width of the tunnel mouth cut into the foot of each side stand. */
+    const TUNNEL = 1.6;
+    const TUNNEL_ROWS = 4;
     const stepMats = [toon(0x3a2e2a), toon(0x46372f)];
     const trimMat = toon(PALETTE.brass);
     // Back-wall light bands in the four element colours, so the bowl reads as a venue.
@@ -506,7 +652,7 @@ export class Stage {
     const bannerMats = [toon(PALETTE.ropeWarm, { side: THREE.DoubleSide }), toon(PALETTE.ropeCool, { side: THREE.DoubleSide })];
 
     // [inner distance, half-span, axis]: 'x' stands flank the long sides.
-    const sides: [number, number, 'x' | 'z'][] = [[W + 9.5, L + 11, 'x'], [L + 12.5, W + 8, 'z']];
+    const sides: [number, number, 'x' | 'z'][] = [[STAND.innerX, STAND.spanX, 'x'], [STAND.innerZ, STAND.spanZ, 'z']];
     let bandIndex = 0;
     for (const [inner, span, axis] of sides) {
       const place = (o: THREE.Object3D, sign: number, d: number, y: number) => {
@@ -514,6 +660,19 @@ export class Stage {
       };
       const box = (across: number, height: number, along: number) =>
         axis === 'x' ? new THREE.BoxGeometry(across, height, along) : new THREE.BoxGeometry(along, height, across);
+      /** World point from (distance out from centre, height, position along the block). */
+      const at = (sign: number, d: number, y: number, along: number) =>
+        axis === 'x' ? new THREE.Vector3(sign * d, y, along) : new THREE.Vector3(along, y, sign * d);
+      /** A box placed in world space, ready to merge. */
+      const boxAt = (across: number, height: number, alongLen: number, p: THREE.Vector3) =>
+        box(across, height, alongLen).translate(p.x, p.y, p.z);
+      // Aisles line up with the pillars on the back wall, so the bowl reads as
+      // bays: a stair runs up between every pair of pillars' worth of seats.
+      const bays = Math.max(3, Math.round((span * 2) / 9));
+      const bay = (span * 2) / bays;
+      const aisles = Array.from({ length: bays - 1 }, (_, i) => -span + (i + 1) * bay);
+      // Side stands have a players' tunnel at the centre line, under the stair.
+      const hasTunnel = axis === 'x';
       for (const sign of [-1, 1]) {
         for (let r = 0; r < ROWS; r++) {
           const d = inner + r * RUN + RUN / 2;
@@ -527,7 +686,19 @@ export class Stage {
             place(trim, sign, d - RUN / 2, top + 0.02);
             group.add(trim);
           }
+          for (const aisle of aisles) {
+            if (hasTunnel && Math.abs(aisle) < TUNNEL && r < TUNNEL_ROWS) continue;
+            // A pale tread, plus a half-step on the back of the row below, the
+            // way real stadium stairs split one tall seating row into two
+            // climbable steps.
+            stairGeos.push(boxAt(RUN, 0.07, 1.1, at(sign, d, top + 0.035, aisle)));
+            if (r > 0 && !(hasTunnel && Math.abs(aisle) < TUNNEL && r === TUNNEL_ROWS)) {
+              stairGeos.push(boxAt(RUN / 2, RISE / 2 + 0.07, 1.1, at(sign, d - RUN * 0.75, top - RISE * 0.75 + 0.035, aisle)));
+            }
+          }
           for (let a = -span + 0.5; a <= span - 0.5; a += 0.78) {
+            if (aisles.some((x) => Math.abs(a - x) < 0.75)) continue;
+            if (hasTunnel && Math.abs(a) < TUNNEL + 0.4 && r < TUNNEL_ROWS) continue;
             const along = a + (Math.random() - 0.5) * 0.18;
             const across = sign * (d + 0.15);
             seats.push(axis === 'x'
@@ -535,9 +706,55 @@ export class Stage {
               : { x: along, y: top, z: across, face: sign > 0 ? Math.PI : 0 });
           }
         }
+        // A gold handrail up the middle of every stair.
+        for (const aisle of aisles) {
+          const r0 = hasTunnel && Math.abs(aisle) < TUNNEL ? TUNNEL_ROWS : 0;
+          const a = at(sign, inner + r0 * RUN + 0.3, BASE + (r0 + 1) * RISE + 0.85, aisle);
+          const b = at(sign, inner + ROWS * RUN - 0.3, BASE + ROWS * RISE + 0.85, aisle);
+          railGeos.push(alongSegment(new THREE.CylinderGeometry(0.035, 0.035, a.distanceTo(b), 6), a, b));
+          for (let r = r0; r < ROWS; r += 3) {
+            const y = BASE + (r + 1) * RISE;
+            railGeos.push(boxAt(0.05, 0.85, 0.05, at(sign, inner + r * RUN + RUN / 2, y + 0.42, aisle)));
+          }
+        }
+
+        // The parapet between the pool and the front row: lacquered green
+        // with a gold coping, broken on the side stands for the tunnel bridge.
+        const pd = inner - 0.25;
+        const segs: [number, number][] = hasTunnel ? [[-span, -TUNNEL - 0.1], [TUNNEL + 0.1, span]] : [[-span, span]];
+        for (const [s0, s1] of segs) {
+          const mid = (s0 + s1) / 2;
+          const len = s1 - s0;
+          parapetGeos.push(boxAt(0.5, 2.4, len, at(sign, pd, -1.6, mid)));
+          copingGeos.push(boxAt(0.66, 0.14, len, at(sign, pd, -0.36, mid)));
+        }
+
+        if (hasTunnel) {
+          // The players' tunnel: a dark mouth in the foot of the stand, framed
+          // in gold, with a lit lintel the bridge from the deck runs into.
+          const mouth = new THREE.Mesh(box(1.7, 2.6, TUNNEL * 2 - 0.1), glow(0x060508));
+          place(mouth, sign, inner + 0.75, 0.8);
+          group.add(mouth);
+          const roof = new THREE.Mesh(box(2.0, 0.28, TUNNEL * 2 + 0.7), toon(PALETTE.decoGreen));
+          place(roof, sign, inner + 0.85, 2.25);
+          group.add(roof);
+          for (const e of [-1, 1]) {
+            copingGeos.push(boxAt(0.5, 3.4, 0.4, at(sign, inner - 0.1, 0.55, e * (TUNNEL + 0.1))));
+          }
+          copingGeos.push(boxAt(0.55, 0.45, TUNNEL * 2 + 0.6, at(sign, inner - 0.12, 2.0, 0)));
+          const lintel = new THREE.Mesh(box(0.06, 0.16, TUNNEL * 2 - 0.2), glow(PALETTE.centreLine, 0.95));
+          place(lintel, sign, inner - 0.42, 2.0);
+          group.add(lintel);
+        }
+
         // Back wall with a band of light, closing the bowl off from the void.
         const backD = inner + ROWS * RUN + 0.5;
         const wallY = BASE + ROWS * RISE + 2;
+        // Cornice along the wall top with a row of marquee bulbs on its lip.
+        copingGeos.push(boxAt(1.6, 0.4, span * 2, at(sign, backD - 0.2, wallY + 5.1, 0)));
+        for (let a = -span + 0.6; a < span; a += 1.2) {
+          bulbGeos.push(new THREE.SphereGeometry(0.11, 6, 4).translate(...at(sign, backD - 1.02, wallY + 4.85, a).toArray()));
+        }
         const wall = new THREE.Mesh(box(1, 10, span * 2), toon(PALETTE.decoGreen));
         place(wall, sign, backD, wallY);
         group.add(wall);
@@ -574,6 +791,14 @@ export class Stage {
         }
       }
     }
+
+    group.add(new THREE.Mesh(mergeGeometries(stairGeos)!, toon(0x7a6656)));
+    group.add(new THREE.Mesh(mergeGeometries(railGeos)!, trimMat));
+    const parapet = new THREE.Mesh(mergeGeometries(parapetGeos)!, toon(PALETTE.decoGreen));
+    parapet.receiveShadow = true;
+    group.add(parapet);
+    group.add(new THREE.Mesh(mergeGeometries(copingGeos)!, trimMat));
+    group.add(new THREE.Mesh(mergeGeometries(bulbGeos)!, glow(0xfff0c8, 0.95)));
 
     // One low-poly person, origin at the feet: legs, torso, two arms and a
     // head. Each vertex carries which PART it is (shirt, skin, trousers, hair)
@@ -667,6 +892,266 @@ export class Stage {
     crowd.frustumCulled = false;
     group.add(crowd);
     return { group, crowd };
+  }
+
+  /**
+   * The ground the hall stands on. Without it, any high camera looked past the
+   * stands into an empty purple void. A dark plaza fades into the fog, with a
+   * ring of harbour water beyond it under the skyline.
+   */
+  private buildGround(): THREE.Group {
+    const group = new THREE.Group();
+    const plaza = new THREE.Mesh(new THREE.CircleGeometry(78, 64).rotateX(-Math.PI / 2), toon(0x1a1620));
+    plaza.position.y = -3.1;
+    plaza.receiveShadow = true;
+    group.add(plaza);
+    // A gold kerb where the plaza meets the harbour.
+    const kerb = new THREE.Mesh(new THREE.RingGeometry(77.6, 78.4, 96).rotateX(-Math.PI / 2), toon(PALETTE.brassDark));
+    kerb.position.y = -3.08;
+    group.add(kerb);
+    // Stops short of the skyline rings: they draw without depth, so anything
+    // past them would paint over the city.
+    const harbour = new THREE.Mesh(new THREE.RingGeometry(78, 106, 96).rotateX(-Math.PI / 2), toon(0x0d2730));
+    harbour.position.y = -3.6;
+    group.add(harbour);
+    // Paving: radial lines and rings, as one line set, faint enough to just
+    // give the plaza scale from the sky cam.
+    const pts: number[] = [];
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      pts.push(Math.cos(a) * 50, 0, Math.sin(a) * 50, Math.cos(a) * 77, 0, Math.sin(a) * 77);
+    }
+    for (const r of [52, 60, 68, 76]) {
+      for (let i = 0; i < 96; i++) {
+        const a0 = (i / 96) * Math.PI * 2;
+        const a1 = ((i + 1) / 96) * Math.PI * 2;
+        pts.push(Math.cos(a0) * r, 0, Math.sin(a0) * r, Math.cos(a1) * r, 0, Math.sin(a1) * r);
+      }
+    }
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const lines = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: 0x2c2633 }));
+    lines.position.y = -3.08;
+    group.add(lines);
+    return group;
+  }
+
+  /**
+   * Four elemental towers that close the corners of the bowl.
+   *
+   * The stands are four separate blocks, and their raw ends used to leave the
+   * corners open onto nothing. Each corner now gets a solid deco base that
+   * fills the gap between two blocks, and a stepped tower above it carrying its
+   * element's glyph and a lit lantern — so the hall has a skyline of its own,
+   * and every camera angle has one of the four elements somewhere in frame.
+   *
+   * All four sit well outside every scripted camera path (the crane orbits at
+   * ~20u, the towers stand at ~48u) so nothing here can block a shot.
+   */
+  private buildCornerTowers(): THREE.Group {
+    const group = new THREE.Group();
+    const green = toon(PALETTE.decoGreen);
+    const greenDark = toon(PALETTE.decoGreenDark);
+    const gold = toon(PALETTE.brass);
+    const goldDark = toon(PALETTE.brassDark);
+
+    const x0 = STAND.spanZ; // where the end stands stop along X
+    const z0 = STAND.spanX; // where the side stands stop along Z
+    const xOut = STAND.innerX + STAND.rows * STAND.run + 1;
+    const zOut = STAND.innerZ + STAND.rows * STAND.run + 1;
+    // The pool's own corner; the chamfer passes just inside it so no gap shows.
+    const cx = STAND.innerX;
+    const cz = STAND.innerZ;
+    const baseTop = 10;
+    const bottom = -3.1;
+
+    CORNER_ELEMENTS.forEach(({ color, glyph }, i) => {
+      const sx = i % 2 ? 1 : -1;
+      const sz = i < 2 ? -1 : 1;
+
+      // The base: a block filling the corner, its inner corner chamfered to
+      // face the court. Extruded straight up from the plaza.
+      const outline: [number, number][] = [
+        [x0 - 0.2, zOut],
+        [x0 - 0.2, cz + 1.2],
+        [cx + 1.2, z0 - 0.2],
+        [xOut, z0 - 0.2],
+        [xOut, zOut],
+      ];
+      // Extrude groups: [caps, sides]. Trim bands are gold only on their
+      // sides, so the roof stays dark and the gold reads as a rim.
+      const trim = [greenDark, gold];
+      const extrude = (pad: number, height: number, y: number, mat: THREE.Material | THREE.Material[]) => {
+        const shape = new THREE.Shape();
+        // Pad the outline outward from its centre for trim bands.
+        const mx = (x0 + xOut) / 2;
+        const mz = (z0 + zOut) / 2;
+        outline.forEach(([x, z], k) => {
+          const px = x + Math.sign(x - mx) * pad;
+          const pz = z + Math.sign(z - mz) * pad;
+          // Shape lives in XY; rotating -90° about X sends shape-Y to -Z.
+          if (k === 0) shape.moveTo(sx * px, -sz * pz); else shape.lineTo(sx * px, -sz * pz);
+        });
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+        geo.rotateX(-Math.PI / 2);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.y = y;
+        group.add(mesh);
+        return mesh;
+      };
+      extrude(0, baseTop - bottom, bottom, greenDark).receiveShadow = true;
+      extrude(0.15, 0.35, baseTop - 0.35, trim);
+      extrude(0.1, 0.25, 4.2, [greenDark, goldDark]);
+      // A lit element gate on the chamfer, facing the court.
+      const ga = new THREE.Vector3(sx * (x0 - 0.2), 0, sz * (cz + 1.2));
+      const gb = new THREE.Vector3(sx * (cx + 1.2), 0, sz * (z0 - 0.2));
+      const gMid = ga.clone().add(gb).multiplyScalar(0.5);
+      const gLen = ga.distanceTo(gb);
+      const gate = new THREE.Group();
+      gate.position.copy(gMid);
+      // Face square-on to the chamfer (not to the centre), so the trim sits flush.
+      const normal = new THREE.Vector3(-(gb.z - ga.z), 0, gb.x - ga.x).normalize();
+      if (normal.dot(gMid) > 0) normal.negate();
+      gate.lookAt(gMid.clone().add(normal));
+      for (let k = -1; k <= 1; k++) {
+        const slit = new THREE.Mesh(new THREE.BoxGeometry(0.42, 5.2, 0.08), glow(color, 0.85));
+        slit.position.set(k * gLen * 0.26, 5.2, 0.05);
+        gate.add(slit);
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.7, 5.8, 0.12), gold);
+        frame.position.set(k * gLen * 0.26, 5.2, 0.01);
+        gate.add(frame);
+      }
+      const arch = new THREE.Mesh(new THREE.BoxGeometry(gLen * 0.8, 0.4, 0.16), gold);
+      arch.position.set(0, 8.4, 0.02);
+      gate.add(arch);
+      group.add(gate);
+
+      // The tower, turned to face the court, so its glyph looks at the deck.
+      const tower = new THREE.Group();
+      tower.position.set(sx * (xOut - 9), 0, sz * (zOut - 9));
+      tower.lookAt(0, 0, 0);
+      const T = 8; // shaft width
+      const shaftH = 12;
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(T, shaftH, T), green);
+      shaft.position.y = baseTop + shaftH / 2;
+      shaft.castShadow = true;
+      tower.add(shaft);
+      const piers: THREE.BufferGeometry[] = [];
+      const ribs: THREE.BufferGeometry[] = [];
+      for (const px of [-1, 1]) {
+        for (const pz of [-1, 1]) {
+          piers.push(new THREE.BoxGeometry(0.7, shaftH + 0.6, 0.7).translate(px * T / 2, baseTop + shaftH / 2, pz * T / 2));
+        }
+      }
+      // Vertical ribs on all four faces, stopping short of the glyph panel.
+      for (const f of [0, 1, 2, 3]) {
+        for (const o of [-2.4, 2.4]) {
+          const rib = new THREE.BoxGeometry(0.22, shaftH - 1, 0.2).translate(o, baseTop + shaftH / 2, T / 2 + 0.08);
+          rib.rotateY((f * Math.PI) / 2);
+          ribs.push(rib);
+        }
+      }
+      // Stepped crown.
+      piers.push(new THREE.BoxGeometry(T + 1, 0.5, T + 1).translate(0, baseTop + shaftH + 0.25, 0));
+      piers.push(new THREE.BoxGeometry(T - 1.2, 0.3, T - 1.2).translate(0, baseTop + shaftH + 2.55, 0));
+      piers.push(new THREE.BoxGeometry(T - 3.1, 0.3, T - 3.1).translate(0, baseTop + shaftH + 4.45, 0));
+      tower.add(new THREE.Mesh(mergeGeometries(piers)!, gold));
+      tower.add(new THREE.Mesh(mergeGeometries(ribs)!, goldDark));
+      const tier1 = new THREE.Mesh(new THREE.BoxGeometry(T - 1.6, 2, T - 1.6), green);
+      tier1.position.y = baseTop + shaftH + 1.5;
+      tower.add(tier1);
+      const tier2 = new THREE.Mesh(new THREE.BoxGeometry(T - 3.5, 1.6, T - 3.5), green);
+      tier2.position.y = baseTop + shaftH + 3.4;
+      tower.add(tier2);
+
+      // Lantern room in the element's colour, caged by gold fins.
+      const lanternMat = glow(color, 0.9);
+      this.towerLanterns.push(lanternMat);
+      const lantern = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 2.2), lanternMat);
+      lantern.position.y = baseTop + shaftH + 5.9;
+      tower.add(lantern);
+      const fins: THREE.BufferGeometry[] = [];
+      for (const px of [-1, 0, 1]) {
+        for (const f of [0, 1, 2, 3]) {
+          fins.push(new THREE.BoxGeometry(0.12, 2.8, 0.12).translate(px * 0.75, baseTop + shaftH + 5.9, 1.15).rotateY((f * Math.PI) / 2));
+        }
+      }
+      fins.push(new THREE.BoxGeometry(2.8, 0.3, 2.8).translate(0, baseTop + shaftH + 7.3, 0));
+      fins.push(new THREE.ConeGeometry(1.0, 3.4, 4).rotateY(Math.PI / 4).translate(0, baseTop + shaftH + 9.1, 0));
+      fins.push(new THREE.SphereGeometry(0.22, 8, 6).translate(0, baseTop + shaftH + 11, 0));
+      tower.add(new THREE.Mesh(mergeGeometries(fins)!, gold));
+
+      // The element glyph, on a dark disc inside a gold ring, on the face
+      // looking at the court.
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(2.7, 48), toon(0x0d1a17));
+      disc.position.set(0, baseTop + shaftH * 0.55, T / 2 + 0.06);
+      tower.add(disc);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.75, 0.16, 8, 64), gold);
+      ring.position.copy(disc.position);
+      tower.add(ring);
+      const sigil = new THREE.Mesh(
+        new THREE.PlaneGeometry(5, 5),
+        new THREE.MeshBasicMaterial({ map: makeGlyphTexture(glyph), color, transparent: true, toneMapped: false, depthWrite: false }),
+      );
+      sigil.position.set(0, disc.position.y, T / 2 + 0.1);
+      tower.add(sigil);
+      // Tall lit slits on the two side faces.
+      for (const side of [-1, 1]) {
+        const slit = new THREE.Mesh(new THREE.BoxGeometry(0.08, 7, 0.5), glow(color, 0.7));
+        slit.position.set(side * (T / 2 + 0.05), baseTop + shaftH / 2, 0);
+        tower.add(slit);
+      }
+      group.add(tower);
+    });
+    return group;
+  }
+
+  /**
+   * A bridge on each long side, from the players' tunnel to the deck. Pure
+   * scenery — the rope rail still bounces anyone who reaches it — but it ties
+   * the deck to the hall instead of leaving it marooned in the pool, and it
+   * gives the benders somewhere to have walked in from.
+   */
+  private buildBridges(): THREE.Group {
+    const group = new THREE.Group();
+    const deckMat = toon(PALETTE.timberLight);
+    const green = toon(PALETTE.decoGreen);
+    const gold = toon(PALETTE.brass);
+    const x0 = W + 0.45;
+    const x1 = STAND.innerX - 0.1;
+    const len = x1 - x0;
+    const mid = (x0 + x1) / 2;
+    const half = 1.45;
+    for (const sign of [-1, 1]) {
+      const planks = new THREE.Mesh(new THREE.BoxGeometry(len, 0.22, half * 2), deckMat);
+      planks.position.set(sign * mid, -0.36, 0);
+      planks.receiveShadow = true;
+      group.add(planks);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.4, half * 2 + 0.2), green);
+      beam.position.set(sign * mid, -0.67, 0);
+      group.add(beam);
+      const goldGeos: THREE.BufferGeometry[] = [];
+      for (const e of [-1, 1]) {
+        // Edge trim, a top rail, and posts every metre and a half.
+        goldGeos.push(new THREE.BoxGeometry(len, 0.1, 0.12).translate(sign * mid, -0.25, e * half));
+        goldGeos.push(new THREE.BoxGeometry(len, 0.08, 0.08).translate(sign * mid, 0.62, e * (half - 0.06)));
+        for (let x = x0 + 0.6; x < x1; x += 1.5) {
+          goldGeos.push(new THREE.BoxGeometry(0.08, 0.86, 0.08).translate(sign * x, 0.2, e * (half - 0.06)));
+        }
+      }
+      group.add(new THREE.Mesh(mergeGeometries(goldGeos)!, gold));
+      // Two piers standing in the pool.
+      for (const t of [0.33, 0.72]) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.4, half * 2 - 0.4), green);
+        pier.position.set(sign * (x0 + len * t), -2.0, 0);
+        group.add(pier);
+        const band = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.14, half * 2 - 0.3), gold);
+        band.position.set(sign * (x0 + len * t), -1.2, 0);
+        group.add(band);
+      }
+    }
+    return group;
   }
 
   /** Dust drifting up through the lamp beams — atmosphere on one draw call. */

@@ -9,7 +9,7 @@ primary_region = "ams"
 [env]
   PORT = "8080"
   DB_PATH = "/data/chi-league.db"
-  ALLOWED_ORIGINS = "https://YOUR-GITHUB-NAME.github.io"
+  ALLOWED_ORIGINS = "https://zivdevelop.github.io,http://127.0.0.1:47123,http://localhost:47123"
 
 # Accounts, ranks and match records live in SQLite on this volume.
 [[mounts]]

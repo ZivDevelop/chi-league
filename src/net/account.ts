@@ -12,6 +12,9 @@ const SESSION_KEY = 'chi-session';
  */
 export const serverUrl = (): string | null => {
   const set = (import.meta.env.VITE_SERVER_URL as string | undefined)?.trim();
+  // 'same-origin': the page's own host also serves the game server (the
+  // launcher proxies /api and /ws), so one shared link works for everyone.
+  if (set === 'same-origin') return location.origin;
   if (set) return set.replace(/\/+$/, '');
   if (import.meta.env.DEV) return `http://${location.hostname || 'localhost'}:8787`;
   return null;
